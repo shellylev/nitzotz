@@ -127,6 +127,22 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 }
 .banner .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 
+.light-banner { background: var(--pink-soft); }
+.pause-banner { background: var(--lav-soft); }
+.light-toggle {
+  display: block; width: 100%; margin: -4px 0 14px; padding: 10px;
+  border-radius: 16px; border: 1.5px dashed var(--card-border);
+  color: var(--muted); font-size: 14px;
+}
+
+/* welcome back */
+.welcome { text-align: center; padding: 24px 20px; }
+.welcome p { margin: 6px 0; line-height: 1.6; }
+.welcome-icon { font-size: 44px; margin-bottom: 4px; }
+.welcome .btn-main { margin-top: 16px; width: 100%; }
+.welcome-alt { display: block; width: 100%; margin-top: 10px; padding: 11px; font-size: 15px; }
+.welcome-link { display: block; margin: 14px auto 0; color: var(--muted); }
+
 /* water */
 .cups { display: flex; gap: 8px; justify-content: center; margin: 6px 0 12px; }
 .cup {
@@ -200,6 +216,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 }
 .cell.unknown { border: 1.5px dashed var(--unknown); color: var(--unknown); }
 .cell.future { background: transparent; }
+.cell.pause { background: var(--lav-soft); font-size: 12px; opacity: 0.8; }
 .cell.zero { background: var(--unknown); opacity: 0.45; }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .stat { background: var(--lav-soft); border-radius: 16px; padding: 12px; text-align: center; }

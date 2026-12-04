@@ -26,8 +26,37 @@ export function getDay(key) {
 }
 
 function ensureDay(key) {
-  if (!state.days[key]) state.days[key] = { sadhana: {}, vitamins: {}, waterMl: 0 };
+  if (!state.days[key]) {
+    state.days[key] = { sadhana: {}, vitamins: {}, waterMl: 0 };
+    if (key === todayKey() && getSetting('lightMode', false)) state.days[key].light = true;
+  }
+  // רישום ביום שסומן כהפסקה הופך אותו ליום רגיל
+  if (state.breaks && state.breaks[key]) delete state.breaks[key];
   return state.days[key];
+}
+
+// ---- ימי הפסקה: ימים שלא נספרים בכלל (לא הצלחה ולא פספוס) ----
+export function isBreak(key) {
+  return !!(state.breaks && state.breaks[key]);
+}
+
+export function setBreaks(keys) {
+  state.breaks = { ...(state.breaks || {}) };
+  keys.forEach((k) => { if (!state.days[k]) state.breaks[k] = true; });
+  save();
+}
+
+// ---- מצב "שגרה שונה" ----
+export function setLightMode(on) {
+  state.settings = { ...(state.settings || {}), lightMode: on };
+  const t = todayKey();
+  if (state.days[t]) state.days[t].light = on;
+  save();
+}
+
+export function isLight(key) {
+  if (key === todayKey()) return !!getSetting('lightMode', false);
+  return !!(state.days[key] && state.days[key].light);
 }
 
 export function toggleSadhana(key, id) {
@@ -113,6 +142,11 @@ export function restoreSnapshot(date) {
 export function markDayLogged(key) {
   ensureDay(key);
   save();
+}
+
+export function firstDayKey() {
+  const keys = Object.keys(state.days).sort();
+  return keys[0] || null;
 }
 
 export function hasData() {

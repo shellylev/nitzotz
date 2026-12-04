@@ -1,4 +1,4 @@
-import { APP_NAME, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, WATER } from './config.js';
+import { APP_NAME, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS } from './config.js';
 import * as S from './store.js';
 
 const ALL_VIT = VITAMIN_SLOTS.flatMap((s) => s.items);
@@ -11,6 +11,7 @@ const ui = {
   weekKey: S.weekStart(S.todayKey()),
   settings: false,
   waterMore: false,
+  welcome: null, // רשימת הימים שלא הוזנו, כשמוצג מסך "ברוכה השבה"
 };
 
 const BACKUP_OPTIONS = [
@@ -93,41 +94,79 @@ function sadhanaWeek(key) {
   return n;
 }
 
-function cupsLeft(water) {
-  return Math.ceil(Math.max(0, WATER.goalMl - water) / WATER.cupMl);
+const waterGoal = (key) => (S.isLight(key) ? LIGHT.waterCups * WATER.cupMl : WATER.goalMl);
+
+// כמה כוסות (מתוך הכוסות שמוצגות) עוד לא מלאות – תמיד תואם למה שרואים על המסך
+function cupCountFor(goal) {
+  return Math.max(1, Math.round(goal / WATER.cupMl));
+}
+function cupsLeft(water, goal) {
+  const n = cupCountFor(goal);
+  let left = 0;
+  for (let i = 0; i < n; i++) {
+    const end = i === n - 1 ? goal : (i + 1) * WATER.cupMl;
+    if (water < end) left++;
+  }
+  return left;
+}
+
+// ימים רצופים שלא הוזנו (ולא סומנו כהפסקה), מאתמול אחורה
+function unloggedStreakBeforeToday() {
+  const out = [];
+  const first = S.firstDayKey();
+  let k = S.addDays(S.todayKey(), -1);
+  for (let i = 0; i < 30; i++) {
+    if (!first || k < first || S.getDay(k) || S.isBreak(k)) break;
+    out.push(k);
+    k = S.addDays(k, -1);
+  }
+  return out;
+}
+
+function checkWelcomeBack() {
+  if (!S.hasData()) return; // משתמשת חדשה
+  const today = S.todayKey();
+  if (S.getDay(today) || S.getSetting('welcomeShownOn', null) === today) return;
+  const missing = unloggedStreakBeforeToday();
+  if (missing.length >= WELCOME_BACK_AFTER_DAYS) {
+    ui.welcome = missing;
+    S.setSetting('welcomeShownOn', today);
+  }
 }
 
 // ---------- the single "next step" ----------
 function nextStep(key) {
   const d = S.getDay(key) || emptyDay();
-  const cur = currentSlotIndex();
+  const light = S.isLight(key);
+  const goal = waterGoal(key);
 
-  for (let i = 0; i <= cur; i++) {
-    const slot = VITAMIN_SLOTS[i];
-    const missing = slot.items.filter((it) => !d.vitamins[it.id]);
-    if (missing.length) {
-      return {
-        what: `ויטמינים של ${slot.name} ${slot.icon}`,
-        sub: missing.map((m) => m.name).join(' · '),
-        btn: 'לקחתי ✓', action: 'slot-all', arg: slot.id,
-      };
-    }
+  // רק הוויטמינים של הזמן הנוכחי – לא מציעים דברים שהזמן שלהם עבר
+  const slot = VITAMIN_SLOTS[currentSlotIndex()];
+  const missing = slot.items.filter((it) => !d.vitamins[it.id]);
+  if (missing.length) {
+    return {
+      what: `ויטמינים של ${slot.name} ${slot.icon}`,
+      sub: missing.map((m) => m.name).join(' · '),
+      btn: 'לקחתי ✓', action: 'slot-all', arg: slot.id,
+    };
   }
 
   const now = new Date();
   const water = d.waterMl || 0;
   const frac = clamp((now.getHours() + now.getMinutes() / 60 - WATER.dayStartHour) /
     (WATER.dayEndHour - WATER.dayStartHour), 0, 1);
-  if (water < WATER.goalMl && water + WATER.cupMl * 0.5 < WATER.goalMl * frac) {
+  if (water < goal && water + WATER.cupMl * 0.5 < goal * frac) {
     return { what: 'כוס מים 💧', sub: 'כדי להישאר בקצב של היום', btn: 'שתיתי כוס', action: 'water-add' };
   }
 
   if (!SADHANA.some((x) => d.sadhana[x.id])) {
-    return { what: 'סאדהנה 🌸', sub: 'אפילו תרגיל אחד נחשב', btn: 'לתרגול', action: 'scroll', arg: 'sadhana' };
+    return light
+      ? { what: 'תרגיל אחד מהסאדהנה 🌸', sub: 'היום זה כל מה שצריך', btn: 'לתרגול', action: 'scroll', arg: 'sadhana' }
+      : { what: 'סאדהנה 🌸', sub: 'אפילו תרגיל אחד נחשב', btn: 'לתרגול', action: 'scroll', arg: 'sadhana' };
   }
 
-  if (water < WATER.goalMl) {
-    const n = cupsLeft(water);
+  if (water < goal) {
+    const n = cupsLeft(water, goal);
     return { what: 'כוס מים 💧', sub: n === 1 ? 'עוד כוס אחת ליעד!' : `עוד ${n} כוסות ליעד`, btn: 'שתיתי כוס', action: 'water-add' };
   }
 
@@ -164,14 +203,33 @@ function renderToday() {
       </div>`;
   }
 
+  const light = S.isLight(key);
+  if (isToday && light) {
+    html += `<div class="banner light-banner">
+        🧳 <b>מצב שגרה שונה</b><br>
+        יום מלא היום = תרגיל אחד מהסאדהנה, ויטמינים, וליטר מים. זה הכל, וזה מספיק 💜
+        <div class="row"><button class="btn-soft" data-action="light-off">חזרה לשגרה הרגילה</button></div>
+      </div>`;
+  } else if (!isToday && light) {
+    html += '<div class="banner light-banner">🧳 יום של שגרה שונה</div>';
+  }
+
   if (isToday) {
     const n = nextStep(key);
     html += n.done
       ? `<section class="card next"><div class="label">הצעד הבא</div>
-           <div class="what">הכל בוצע להיום! 🎉<br><span class="muted">את מדהימה ✨</span></div></section>`
+           <div class="what">${light ? 'יום מלא! 🎉' : 'הכל בוצע להיום! 🎉'}<br><span class="muted">את מדהימה ✨</span></div></section>`
       : `<section class="card next"><div class="label">הצעד הבא ✨</div>
            <div class="what">${n.what}<br><span class="muted">${n.sub}</span></div>
            <button class="btn-main" data-action="${n.action}" data-arg="${n.arg || ''}">${n.btn}</button></section>`;
+    if (!light) {
+      html += '<button class="light-toggle" data-action="light-on">🧳 היום שגרה שונה? לעבור ליום קליל</button>';
+    }
+  } else if (S.isBreak(key)) {
+    html += `<div class="banner pause-banner">
+        🌙 היום הזה מסומן כהפסקה – הוא לא נספר בשום מקום.<br>
+        אם בא לך, אפשר עדיין לרשום בו משהו.
+      </div>`;
   } else if (!raw) {
     html += `<div class="banner">
         את היום הזה עוד לא הזנת – וזה בסדר גמור 💜<br>
@@ -185,19 +243,20 @@ function renderToday() {
 
   // water
   const water = d.waterMl || 0;
-  const cupCount = Math.ceil(WATER.goalMl / WATER.cupMl);
+  const goal = waterGoal(key);
+  const cupCount = cupCountFor(goal);
   let cups = '';
   for (let i = 0; i < cupCount; i++) {
-    const cap = Math.min(WATER.cupMl, WATER.goalMl - i * WATER.cupMl);
+    const cap = i === cupCount - 1 ? goal - i * WATER.cupMl : WATER.cupMl;
     const fill = clamp((water - i * WATER.cupMl) / cap, 0, 1);
     cups += `<div class="cup"><i style="height:${fill * 100}%"></i></div>`;
   }
-  const left = cupsLeft(water);
+  const left = cupsLeft(water, goal);
   html += `
     <section class="card" id="water">
-      <h2>💧 מים <span class="count">${water} / ${WATER.goalMl} מ״ל</span></h2>
+      <h2>💧 מים <span class="count">${water} / ${goal} מ״ל</span></h2>
       <div class="cups">${cups}</div>
-      <div class="bar"><i style="width:${clamp(water / WATER.goalMl, 0, 1) * 100}%;background:var(--sky)"></i></div>
+      <div class="bar"><i style="width:${clamp(water / goal, 0, 1) * 100}%;background:var(--sky)"></i></div>
       <p class="muted" style="text-align:center;margin:8px 0 0">
         ${left === 0 ? 'הגעת ליעד! 💙' : left === 1 ? 'נשארה עוד כוס אחת' : `נשארו עוד ${left} כוסות`}
       </p>
@@ -244,6 +303,9 @@ function renderToday() {
     <section class="card" id="sadhana">
       <h2>🌸 סאדהנה <span class="count">${sadDone}/${SADHANA.length}</span>
         ${sadDone < SADHANA.length ? '<button class="btn-soft" data-action="sad-all">הכל ✓</button>' : ''}</h2>
+      ${light ? `<p class="muted" style="margin:-4px 0 10px">${sadDone >= LIGHT.sadhanaMin
+        ? 'הסאדהנה של היום הושלמה 🌸 (כל תרגיל נוסף הוא בונוס)'
+        : 'היום מספיק תרגיל אחד – איזה שבא לך 🌸'}</p>` : ''}
       <div class="practice">${SADHANA.map((x) => `
         <button class="practice-item ${d.sadhana[x.id] ? 'on' : ''}" data-action="sad" data-arg="${x.id}">
           <span class="box">${d.sadhana[x.id] ? '✓' : ''}</span>${x.name}
@@ -262,6 +324,7 @@ function renderToday() {
 
 function cell(state, frac, label, color) {
   if (state === 'future') return '<div class="cell future"></div>';
+  if (state === 'break') return `<div class="cell pause" data-action="open-day" data-arg="${label}">🌙</div>`;
   if (state === 'unknown') return `<div class="cell unknown" data-action="open-day" data-arg="${label}"></div>`;
   if (frac <= 0) return `<div class="cell zero" data-action="open-day" data-arg="${label.key}"></div>`;
   const pct = Math.round(25 + frac * 75);
@@ -284,23 +347,26 @@ function renderWeek() {
     </div>`;
 
   const head = '<div></div>' + keys.map((k, i) =>
-    `<div class="h ${k === today ? 'today' : ''}" data-action="open-day" data-arg="${k}">${DAY_SHORT[i]}<br>${fmtDate(k)}</div>`).join('');
+    `<div class="h ${k === today ? 'today' : ''}" data-action="open-day" data-arg="${k}">${DAY_SHORT[i]}<br>${fmtDate(k)}${S.isLight(k) && k <= today ? '<br>🧳' : ''}</div>`).join('');
 
   const row = (name, fn, color) => `<div class="rowname">${name}</div>` + keys.map((k) => {
     if (k > today) return cell('future');
+    if (S.isBreak(k)) return cell('break', 0, k);
     const st = dayStats(k);
     if (!st) return cell('unknown', 0, k);
-    const [frac, text] = fn(st);
+    const [frac, text] = fn(st, k);
     return cell('ok', frac, { key: k, text }, color);
   }).join('');
 
   html += `<section class="card"><h2>📅 מבט שבועי</h2><div class="grid">${head}
-    ${row('🌸 סאדהנה', (s) => [s.sad / SADHANA.length, s.sad || ''], 'var(--lav)')}
+    ${row('🌸 סאדהנה', (s, k) => [S.isLight(k) ? Math.min(1, s.sad / LIGHT.sadhanaMin) : s.sad / SADHANA.length, s.sad || ''], 'var(--lav)')}
     ${row('💊 ויטמינים', (s) => [s.vit / ALL_VIT.length, s.vit || ''], 'var(--mint)')}
-    ${row('💧 מים', (s) => [s.water / WATER.goalMl, s.water ? (s.water / 1000).toFixed(1) : ''], 'var(--sky)')}
+    ${row('💧 מים', (s, k) => [s.water / waterGoal(k), s.water ? (s.water / 1000).toFixed(1) : ''], 'var(--sky)')}
     </div>
     <div class="legend">
       <span><i class="cell unknown"></i> לא הוזן (לא נספר)</span>
+      <span>🌙 הפסקה</span>
+      <span>🧳 שגרה שונה</span>
       <span><i class="cell" style="background:var(--lav)"></i> ככל שכהה יותר – יותר</span>
     </div>
     <p class="muted" style="margin:8px 0 0">לחיצה על יום פותחת אותו לעריכה</p>
@@ -310,6 +376,7 @@ function renderWeek() {
   html += `<section class="card"><h2>🌸 מה תרגלתי בכל יום</h2><div class="grid">${head}` +
     SADHANA.map((x) => `<div class="rowname">${x.name}</div>` + keys.map((k) => {
       if (k > today) return cell('future');
+      if (S.isBreak(k)) return cell('break', 0, k);
       const d = S.getDay(k);
       if (!d) return cell('unknown', 0, k);
       return d.sadhana[x.id]
@@ -319,7 +386,7 @@ function renderWeek() {
 
   // summary – only over logged days
   const logged = keys.filter((k) => k <= today && dayStats(k)).map(dayStats);
-  const unlogged = keys.filter((k) => k <= today && !dayStats(k)).length;
+  const unlogged = keys.filter((k) => k <= today && !dayStats(k) && !S.isBreak(k)).length;
   const sadDays = logged.filter((s) => s.sad > 0).length;
   const avgWater = logged.length ? logged.reduce((a, s) => a + s.water, 0) / logged.length : 0;
   const vitPct = logged.length ? logged.reduce((a, s) => a + s.vit, 0) / (logged.length * ALL_VIT.length) : 0;
@@ -366,6 +433,19 @@ function renderSettings() {
     </section></div>`;
 }
 
+function renderWelcome() {
+  return `<div class="overlay">
+    <section class="card sheet welcome" data-stop>
+      <div class="welcome-icon">🌷</div>
+      <h2 style="justify-content:center">ברוכה השבה 💜</h2>
+      <p>היו כמה ימים בלי מעקב. זה קורה, ושום דבר לא הלך לאיבוד.</p>
+      <p><b>היום הוא התחלה חדשה.</b> לא צריך להשלים כלום.</p>
+      <button class="btn-main" data-action="welcome-fresh">להתחיל מהיום ✨</button>
+      <button class="btn-soft welcome-alt" data-action="welcome-light">🧳 אני עדיין בשגרה שונה</button>
+      <button class="link-today welcome-link" data-action="welcome-fill">דווקא בא לי להשלים ימים</button>
+    </section></div>`;
+}
+
 function render() {
   root.innerHTML = `
     <div class="app">
@@ -379,7 +459,8 @@ function render() {
       <button class="tab ${ui.view === 'today' ? 'on' : ''}" data-action="tab" data-arg="today"><b>🌷</b>היום</button>
       <button class="tab ${ui.view === 'week' ? 'on' : ''}" data-action="tab" data-arg="week"><b>📅</b>השבוע</button>
     </nav>
-    ${ui.settings ? renderSettings() : ''}`;
+    ${ui.settings ? renderSettings() : ''}
+    ${ui.welcome ? renderWelcome() : ''}`;
 }
 
 // ---------- feedback ----------
@@ -439,6 +520,16 @@ function act(action, arg, ev) {
     case 'scroll': document.getElementById(arg)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return;
     case 'open-settings': ui.settings = true; break;
     case 'close-settings': ui.settings = false; break;
+    case 'welcome-fresh':
+      S.setBreaks(ui.welcome); ui.welcome = null; ui.key = S.todayKey(); ui.view = 'today';
+      toast('התחלה חדשה ✨'); break;
+    case 'welcome-light':
+      S.setBreaks(ui.welcome); S.setLightMode(true); ui.welcome = null; ui.key = S.todayKey(); ui.view = 'today';
+      toast('יום קליל – רק המינימום 🧳'); break;
+    case 'welcome-fill':
+      ui.welcome = null; ui.view = 'week'; ui.weekKey = S.weekStart(S.addDays(S.todayKey(), -1)); break;
+    case 'light-on': S.setLightMode(true); toast('יום קליל – רק המינימום 🧳'); break;
+    case 'light-off': S.setLightMode(false); toast('חזרה לשגרה 🌷'); break;
     case 'backup': doBackup(); return;
     case 'backup-snooze': S.setSetting('backupSnooze', S.todayKey()); break;
     case 'backup-every': S.setSetting('backupEveryDays', Number(arg)); break;
@@ -453,10 +544,12 @@ function act(action, arg, ev) {
   if (positive && ev) sparkle(ev.clientX, ev.clientY);
   const after = dayStats(key);
   if (after) {
-    if (before.sad === 0 && after.sad === 1) toast('התחלת! כל תרגיל נחשב ✨');
-    else if (before.sad < SADHANA.length && after.sad === SADHANA.length) toast('כל הסאדהנה הושלמה! 🌸');
+    if (before.sad === 0 && after.sad === 1) {
+      toast(S.isLight(key) ? 'הסאדהנה של היום הושלמה 🌸' : 'התחלת! כל תרגיל נחשב ✨');
+    } else if (before.sad < SADHANA.length && after.sad === SADHANA.length) toast('כל הסאדהנה הושלמה! 🌸');
     if (before.vit < ALL_VIT.length && after.vit === ALL_VIT.length) toast('כל הוויטמינים נלקחו 💊✨');
-    if (before.water < WATER.goalMl && after.water >= WATER.goalMl) toast('הגעת ליעד המים! 💧🎉');
+    const goal = waterGoal(key);
+    if (before.water < goal && after.water >= goal) toast('הגעת ליעד המים! 💧🎉');
   }
 }
 
@@ -478,7 +571,8 @@ document.addEventListener('submit', (ev) => {
   render();
   const btn = document.querySelector('.btn-water').getBoundingClientRect();
   sparkle(btn.left + btn.width / 2, btn.top + btn.height / 2);
-  if (before < WATER.goalMl && before + ml >= WATER.goalMl) toast('הגעת ליעד המים! 💧🎉');
+  const goal = waterGoal(ui.key);
+  if (before < goal && before + ml >= goal) toast('הגעת ליעד המים! 💧🎉');
 });
 
 document.addEventListener('change', async (ev) => {
@@ -505,8 +599,10 @@ document.addEventListener('visibilitychange', () => {
     lastToday = t;
   }
   S.takeDailySnapshot();
+  checkWelcomeBack();
   render();
 });
 
 S.takeDailySnapshot();
+checkWelcomeBack();
 render();

@@ -29,6 +29,15 @@ export const VITAMIN_SLOTS = [
   ]},
 ];
 
+// מצב "שגרה שונה" (אצל אמא, טיול, יום עמוס): יום מלא = מינימום קטן ושלם
+export const LIGHT = {
+  sadhanaMin: 1,
+  waterCups: 3, // 3 כוסות של 330 = 990 מ״ל (בערך ליטר)
+};
+
+// אחרי כמה ימים רצופים בלי רישום מופיע מסך "ברוכה השבה"
+export const WELCOME_BACK_AFTER_DAYS = 2;
+
 export const WATER = {
   goalMl: 1500,
   cupMl: 330,
