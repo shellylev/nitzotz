@@ -1,0 +1,113 @@
+// הערכת ערכים תזונתיים מתיאור חופשי של ארוחה, דרך Gemini (שכבת חינם של Google).
+// המפתח נשמר רק במכשיר, בנפרד מהנתונים – כדי שלא ייכנס לקבצי הגיבוי.
+
+const KEY_STORE = 'nitzotz.gemini';
+const MODEL_STORE = 'nitzotz.geminiModel';
+const API = 'https://generativelanguage.googleapis.com/v1beta';
+const FALLBACK_MODEL = 'models/gemini-2.5-flash';
+
+export const getKey = () => localStorage.getItem(KEY_STORE) || '';
+export const hasKey = () => !!getKey();
+export function setKey(k) {
+  if (k) localStorage.setItem(KEY_STORE, k.trim());
+  else localStorage.removeItem(KEY_STORE);
+  localStorage.removeItem(MODEL_STORE);
+}
+
+async function call(path, body) {
+  const res = await fetch(`${API}/${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'x-goog-api-key': getKey(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    const err = new Error(`gemini ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+// בוחרים לבד את מודל ה-Flash היציב החדש ביותר, כדי שהאפליקציה לא תישבר כשגוגל מחליפים גרסאות
+async function pickModel() {
+  const cached = localStorage.getItem(MODEL_STORE);
+  if (cached) return cached;
+  let chosen = FALLBACK_MODEL;
+  try {
+    const { models = [] } = await call('models?pageSize=200');
+    const usable = models.filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'));
+    const ver = (n) => parseFloat((n.match(/gemini-([\d.]+)/) || [])[1] || 0);
+    const stable = usable.filter((m) => /^models\/gemini-[\d.]+-flash$/.test(m.name));
+    const loose = usable.filter((m) => /flash/.test(m.name) && !/preview|exp|image|tts|live|audio|thinking/.test(m.name));
+    const list = (stable.length ? stable : loose).sort((a, b) => ver(b.name) - ver(a.name));
+    if (list.length) chosen = list[0].name;
+  } catch (e) {
+    if (e.status === 400 || e.status === 401 || e.status === 403) throw e; // מפתח לא תקין
+  }
+  localStorage.setItem(MODEL_STORE, chosen);
+  return chosen;
+}
+
+export async function testKey() {
+  localStorage.removeItem(MODEL_STORE);
+  return pickModel();
+}
+
+const SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          portion: { type: 'STRING' },
+          kcal: { type: 'NUMBER' },
+          protein: { type: 'NUMBER' },
+          carbs: { type: 'NUMBER' },
+          fat: { type: 'NUMBER' },
+          fiber: { type: 'NUMBER' },
+        },
+        required: ['name', 'portion', 'kcal', 'protein', 'carbs', 'fat', 'fiber'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+const INSTRUCTIONS = `את/ה עוזר/ת תזונה שמעריך/ה ערכים תזונתיים של ארוחות מתיאור חופשי בעברית.
+המשתמשת טבעונית: הניחו תמיד גרסה טבעונית של כל מאכל (למשל "שניצל" = שניצל טבעוני/סויה, "חלב" = משקה צמחי).
+פרקו את הארוחה לרכיבים. כשהכמות לא צוינה – הניחו מנה ביתית רגילה של אישה בוגרת.
+אם כתוב שזה במסעדה או בחוץ – הניחו מנה גדולה יותר ויותר שמן.
+החזירו לכל רכיב: שם קצר בעברית, תיאור מנה קצר בעברית (למשל "כוס", "2 כפות"), קלוריות, וגרמים של חלבון, פחמימות, שומן וסיבים.
+מספרים שלמים או עם ספרה אחת אחרי הנקודה. בלי הסברים.`;
+
+export async function estimateMeal(text) {
+  const body = {
+    systemInstruction: { parts: [{ text: INSTRUCTIONS }] },
+    contents: [{ role: 'user', parts: [{ text }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0.2 },
+  };
+  let model = await pickModel();
+  let data;
+  try {
+    data = await call(`${model}:generateContent`, body);
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    localStorage.removeItem(MODEL_STORE); // המודל הוסר – בוחרים מחדש פעם אחת
+    model = await pickModel();
+    data = await call(`${model}:generateContent`, body);
+  }
+  const raw = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+  const parsed = JSON.parse(raw);
+  const num = (v) => Math.max(0, Math.round((Number(v) || 0) * 10) / 10);
+  const items = (parsed.items || []).map((it) => ({
+    name: String(it.name || '').slice(0, 60),
+    portion: String(it.portion || '').slice(0, 40),
+    kcal: Math.round(num(it.kcal)),
+    protein: num(it.protein), carbs: num(it.carbs), fat: num(it.fat), fiber: num(it.fiber),
+  }));
+  if (!items.length) throw new Error('empty');
+  return items;
+}

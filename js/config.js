@@ -38,6 +38,17 @@ export const LIGHT = {
 // אחרי כמה ימים רצופים בלי רישום מופיע מסך "ברוכה השבה"
 export const WELCOME_BACK_AFTER_DAYS = 2;
 
+// ---- משימות ולו"ז חכם ----
+export const TASK_SIZES = [
+  { id: 's', name: 'קצרה', hint: '~15 דק׳', min: 15 },
+  { id: 'm', name: 'בינונית', hint: '~45 דק׳', min: 45 },
+  { id: 'l', name: 'ארוכה', hint: '~1.5 שעות', min: 90 },
+];
+// כמה דקות של משימות בכל יום (ראשון..שבת). שבת פנויה.
+export const TASK_DAY_MINUTES = [120, 120, 120, 120, 120, 60, 0];
+// ביום "שגרה שונה" – מקסימום חצי שעה של משימות
+export const TASK_LIGHT_MINUTES = 30;
+
 export const WATER = {
   goalMl: 1500,
   cupMl: 330,

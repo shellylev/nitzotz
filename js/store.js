@@ -102,6 +102,53 @@ export function undoWater(key, fallbackMl) {
   save();
 }
 
+// ---- אוכל ----
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+export function addMeal(key, meal) {
+  const d = ensureDay(key);
+  d.meals = [...(d.meals || []), { id: uid(), at: Date.now(), ...meal }];
+  save();
+}
+
+export function removeMeal(key, id) {
+  const d = state.days[key];
+  if (!d || !d.meals) return;
+  d.meals = d.meals.filter((m) => m.id !== id);
+  save();
+}
+
+// ארוחות אחרונות (שונות זו מזו) – כדי להוסיף שוב בלחיצה, בלי לשאול את Gemini
+export function recentMeals(limit) {
+  const seen = new Set();
+  const out = [];
+  Object.keys(state.days).sort().reverse().forEach((k) => {
+    [...(state.days[k].meals || [])].reverse().forEach((m) => {
+      const t = m.text.trim();
+      if (!seen.has(t) && out.length < limit) { seen.add(t); out.push(m); }
+    });
+  });
+  return out;
+}
+
+// ---- משימות ----
+export function getTasks() { return state.tasks || []; }
+
+export function addTask(task) {
+  state.tasks = [...getTasks(), { id: uid(), created: Date.now(), done: false, ...task }];
+  save();
+}
+
+export function updateTask(id, patch) {
+  state.tasks = getTasks().map((t) => (t.id === id ? { ...t, ...patch } : t));
+  save();
+}
+
+export function removeTask(id) {
+  state.tasks = getTasks().filter((t) => t.id !== id);
+  save();
+}
+
 // ---- הגדרות ----
 export function getSetting(name, fallback) {
   return state.settings && name in state.settings ? state.settings[name] : fallback;

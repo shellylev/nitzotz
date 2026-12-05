@@ -1,5 +1,7 @@
-import { APP_NAME, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS } from './config.js';
+import { APP_NAME, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS, TASK_SIZES } from './config.js';
 import * as S from './store.js';
+import * as G from './gemini.js';
+import * as P from './planner.js';
 
 const ALL_VIT = VITAMIN_SLOTS.flatMap((s) => s.items);
 const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -12,7 +14,14 @@ const ui = {
   settings: false,
   waterMore: false,
   welcome: null, // רשימת הימים שלא הוזנו, כשמוצג מסך "ברוכה השבה"
+  drafts: { meal: '', task: '' }, // טקסט שהוקלד ועוד לא נשלח – נשמר גם כשהמסך מתרענן
+  mealLoading: false,
+  mealError: null,
+  mealDraft: null, // הערכה שחזרה מ-Gemini ומחכה לאישור
+  taskDeadline: null,
+  taskSize: 'm',
 };
+let recentList = [];
 
 const BACKUP_OPTIONS = [
   { days: 0, label: 'כבוי' },
@@ -66,6 +75,189 @@ const root = document.getElementById('app');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const fmtDate = (key) => { const d = S.fromKey(key); return `${d.getDate()}.${d.getMonth() + 1}`; };
 const emptyDay = () => ({ sadhana: {}, vitamins: {}, waterMl: 0 });
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r1 = (n) => Math.round(n * 10) / 10;
+const dayLabel = (key) => {
+  const today = S.todayKey();
+  if (key === today) return 'היום';
+  if (key === S.addDays(today, 1)) return 'מחר';
+  return `יום ${DAY_SHORT[S.fromKey(key).getDay()]} ${fmtDate(key)}`;
+};
+
+// ---------- אוכל ----------
+const MACROS = [
+  { id: 'protein', name: 'חלבון' },
+  { id: 'carbs', name: 'פחמימות' },
+  { id: 'fat', name: 'שומן' },
+  { id: 'fiber', name: 'סיבים' },
+];
+
+function mealTotals(meals) {
+  const t = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 };
+  (meals || []).forEach((m) => { Object.keys(t).forEach((k) => { t[k] += m[k] || 0; }); });
+  Object.keys(t).forEach((k) => { t[k] = k === 'kcal' ? Math.round(t[k]) : Math.round(t[k]); });
+  return t;
+}
+
+function scaledMeal(draft) {
+  const f = draft.factor;
+  const items = draft.items.map((it) => ({
+    ...it, kcal: Math.round(it.kcal * f), protein: r1(it.protein * f),
+    carbs: r1(it.carbs * f), fat: r1(it.fat * f), fiber: r1(it.fiber * f),
+  }));
+  const tot = mealTotals(items);
+  return { text: draft.text, items, ...tot };
+}
+
+function renderFood(key, d) {
+  const goals = S.getSetting('foodGoals', {}) || {};
+  const tot = mealTotals(d.meals);
+  let html = `<section class="card" id="food">
+    <h2>🍽️ אוכל <span class="count">${tot.kcal}${goals.kcal ? ` / ${goals.kcal}` : ''} קק״ל</span></h2>`;
+
+  if (goals.kcal) {
+    const left = goals.kcal - tot.kcal;
+    html += `<div class="bar"><i style="width:${clamp(tot.kcal / goals.kcal, 0, 1) * 100}%;background:var(--peach)"></i></div>
+      <p class="muted" style="text-align:center;margin:8px 0 4px">${left >= 0 ? `נשארו עוד ${left} קק״ל` : `${-left} קק״ל מעל היעד – וזה בסדר, מחר יום חדש`}</p>`;
+  }
+  html += `<div class="macros">${MACROS.map((m) => `
+      <div><b>${tot[m.id]}${goals[m.id] ? `<small>/${goals[m.id]}</small>` : ''}</b><small>${m.name} (ג׳)</small></div>`).join('')}
+    </div>`;
+
+  if (d.meals && d.meals.length) {
+    html += `<div class="meals">${d.meals.map((m) => `
+      <div class="meal"><span>${esc(m.text)}</span><b>${m.kcal}</b>
+        <button class="x" data-action="meal-del" data-arg="${m.id}" aria-label="מחיקה">×</button></div>`).join('')}
+    </div>`;
+  }
+
+  const draft = ui.mealDraft && ui.mealDraft.key === key ? ui.mealDraft : null;
+  if (draft) {
+    const m = scaledMeal(draft);
+    html += `<div class="meal-preview">
+      <div class="muted">"${esc(m.text)}"</div>
+      <ul class="items">${m.items.map((it) => `
+        <li><span>${esc(it.name)} <small class="muted">${esc(it.portion)}</small></span><b>${it.kcal}</b></li>`).join('')}
+      </ul>
+      <div class="total">בערך <b>${m.kcal} קק״ל</b> · חלבון ${m.protein} · סיבים ${m.fiber}</div>
+      <div class="chips" style="justify-content:center">
+        ${[[0.75, 'אכלתי פחות'], [1, 'בדיוק'], [1.25, 'אכלתי יותר']].map(([f, l]) =>
+          `<button class="chip ${draft.factor === f ? 'on' : ''}" data-action="meal-factor" data-arg="${f}">${l}</button>`).join('')}
+      </div>
+      <div class="row"><button class="btn-main" data-action="meal-save">הוספה ✓</button>
+        <button class="btn-soft" data-action="meal-cancel">ביטול</button></div>
+    </div>`;
+  } else if (!G.hasKey()) {
+    html += `<p class="muted">כותבים מה אכלת במילים שלך, ו-Gemini מעריך את הקלוריות. צריך לחבר אותו פעם אחת.</p>
+      <div class="row"><button class="btn-soft" data-action="open-settings">✨ לחיבור Gemini</button></div>`;
+  } else {
+    html += `<form class="meal-form" data-form="meal">
+        <textarea id="meal-text" rows="2" placeholder="מה אכלת? למשל: קערת אורז עם עדשים וכף טחינה">${esc(ui.drafts.meal)}</textarea>
+        <button class="btn-main" type="submit" ${ui.mealLoading ? 'disabled' : ''}>${ui.mealLoading ? 'מעריכה… ✨' : 'הערכה ✨'}</button>
+      </form>`;
+    if (ui.mealError) {
+      html += `<p class="muted">${ui.mealError}. אפשר לנסות שוב, או לרשום קלוריות ידנית:</p>
+        <form class="water-custom" data-form="meal-manual">
+          <input type="number" inputmode="numeric" min="1" max="5000" id="meal-kcal" placeholder="קלוריות" />
+          <button class="btn-soft" type="submit">הוספה</button>
+        </form>`;
+    }
+  }
+
+  const todaysTexts = new Set((d.meals || []).map((m) => m.text.trim()));
+  recentList = S.recentMeals(8).filter((m) => !todaysTexts.has(m.text.trim())).slice(0, 6);
+  if (!draft && recentList.length) {
+    html += `<p class="muted" style="margin:12px 0 4px">🔁 שוב, בלחיצה:</p>
+      <div class="chips">${recentList.map((m, i) =>
+        `<button class="chip" data-action="meal-again" data-arg="${i}">${esc(m.text.length > 28 ? m.text.slice(0, 27) + '…' : m.text)}</button>`).join('')}</div>`;
+  }
+  return html + '</section>';
+}
+
+// ---------- משימות ----------
+function taskRow(t, flags, opts = {}) {
+  const size = TASK_SIZES.find((s) => s.id === t.size) || TASK_SIZES[1];
+  const meta = [size.name];
+  if (t.deadline) meta.push(`עד ${dayLabel(t.deadline)}`);
+  const flag = flags && flags[t.id];
+  if (flag === 'late') meta.push('⏰ הדדליין עבר');
+  if (flag === 'tight') meta.push('🔥 צפוף');
+  return `<div class="task ${t.done ? 'done' : ''}">
+    <button class="task-box" data-action="task-toggle" data-arg="${t.id}" aria-label="בוצע">${t.done ? '✓' : ''}</button>
+    <div class="task-main"><span>${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
+    ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-later" data-arg="${t.id}">לא היום</button>` : ''}
+    ${opts.del ? `<button class="x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקה">×</button>` : ''}
+  </div>`;
+}
+
+function deadlineChips() {
+  const today = S.todayKey();
+  const dow = S.fromKey(today).getDay();
+  const friday = S.addDays(today, (5 - dow + 7) % 7);
+  return [
+    [null, 'בלי'], [today, 'היום'], [S.addDays(today, 1), 'מחר'],
+    [friday, 'עד שישי'], [S.addDays(today, 7), 'עוד שבוע'],
+  ];
+}
+
+function renderTasks() {
+  const today = S.todayKey();
+  const { days, load, flags } = P.plan();
+  let html = `<div class="datebar"><div></div><div class="title"><b>משימות</b>
+      <small>זורקים משימה – והיא מקבלת יום לבד</small></div><div></div></div>`;
+
+  html += `<section class="card"><h2>➕ משימה חדשה</h2>
+    <form class="task-form" data-form="task" novalidate>
+      <input id="task-title" type="text" placeholder="מה צריך לעשות?" value="${esc(ui.drafts.task)}" autocomplete="off" />
+      <p class="muted" style="margin:10px 0 4px">דדליין${ui.taskDeadline ? `: <b>${dayLabel(ui.taskDeadline)}</b>` : ''}</p>
+      <div class="chips">${deadlineChips().map(([k, l]) =>
+        `<button type="button" class="chip ${ui.taskDeadline === k ? 'on' : ''}" data-action="task-deadline" data-arg="${k || ''}">${l}</button>`).join('')}
+        <input type="date" id="task-date" class="chip date-chip" min="${today}" value="${ui.taskDeadline || ''}" aria-label="תאריך אחר" />
+      </div>
+      <p class="muted" style="margin:10px 0 4px">כמה זמן זה ייקח?</p>
+      <div class="chips">${TASK_SIZES.map((s) =>
+        `<button type="button" class="chip ${ui.taskSize === s.id ? 'on' : ''}" data-action="task-size" data-arg="${s.id}">${s.name} <small>${s.hint}</small></button>`).join('')}
+      </div>
+      <div class="row" style="margin-top:12px"><button class="btn-main" type="submit">הוספה ✨</button></div>
+    </form></section>`;
+
+  const keys = Object.keys(days).sort();
+  const doneToday = P.doneOn(today);
+  if (!keys.length && !doneToday.length) {
+    html += `<section class="card"><p class="muted" style="text-align:center;margin:0">אין משימות פתוחות 🌿</p></section>`;
+    return html;
+  }
+
+  html += '<section class="card"><h2>🗓️ התוכנית</h2>';
+  const shown = new Set(keys);
+  if (doneToday.length) shown.add(today);
+  [...shown].sort().forEach((k) => {
+    const cap = P.dayCapacity(k);
+    html += `<div class="plan-day ${k === today ? 'now' : ''}">
+      <div class="plan-head"><b>${dayLabel(k)}</b>
+        <small class="muted">${load[k] || 0}${cap ? ` / ${cap}` : ''} דק׳</small></div>
+      ${(days[k] || []).map((t) => taskRow(t, flags, { later: k === today, del: true })).join('')}
+      ${k === today ? doneToday.map((t) => taskRow(t, flags, { del: true })).join('') : ''}
+    </div>`;
+  });
+  html += `<p class="muted" style="margin:10px 0 0">משימה שלא סומנה עוברת לבד ליום הפנוי הבא 💜</p></section>`;
+  return html;
+}
+
+function renderTodayTasks() {
+  const today = S.todayKey();
+  const { days, flags } = P.plan();
+  const open = days[today] || [];
+  const done = P.doneOn(today);
+  if (!open.length && !done.length) return '';
+  return `<section class="card" id="tasks-today">
+    <h2>📋 משימות להיום <span class="count">${done.length}/${open.length + done.length}</span></h2>
+    ${open.map((t) => taskRow(t, flags, { later: true })).join('')}
+    ${done.map((t) => taskRow(t, flags)).join('')}
+    <div class="row"><button class="link-today" data-action="tab" data-arg="tasks">לכל המשימות ›</button></div>
+  </section>`;
+}
 
 function dayStats(key) {
   const d = S.getDay(key);
@@ -225,6 +417,7 @@ function renderToday() {
     if (!light) {
       html += '<button class="light-toggle" data-action="light-on">🧳 היום שגרה שונה? לעבור ליום קליל</button>';
     }
+    html += renderTodayTasks();
   } else if (S.isBreak(key)) {
     html += `<div class="banner pause-banner">
         🌙 היום הזה מסומן כהפסקה – הוא לא נספר בשום מקום.<br>
@@ -277,6 +470,8 @@ function renderToday() {
           </form>
         </div>` : ''}
     </section>`;
+
+  html += renderFood(key, d);
 
   // vitamins
   const vitDone = ALL_VIT.filter((x) => d.vitamins[x.id]).length;
@@ -429,6 +624,28 @@ function renderSettings() {
         <button class="chip" data-action="restore-snap" data-arg="${s.date}">${fmtDate(s.date)}</button>`).join('')
         || '<span class="muted">עוד אין</span>'}
       </div>
+      <h3 class="sub">✨ Gemini – הערכת ארוחות</h3>
+      ${G.hasKey() ? `
+        <p class="muted">מחובר ✓ (המפתח שמור רק במכשיר הזה, ולא נכנס לקבצי הגיבוי)</p>
+        <div class="row">
+          <button class="btn-soft" data-action="gemini-test">בדיקת חיבור</button>
+          <button class="btn-soft" data-action="gemini-remove">ניתוק</button>
+        </div>` : `
+        <p class="muted">מדביקים כאן פעם אחת את המפתח החינמי מ-Google AI Studio.</p>
+        <form class="water-custom" data-form="gemini">
+          <input type="password" id="gemini-key" autocomplete="off" placeholder="מפתח API" />
+          <button class="btn-soft" type="submit">שמירה</button>
+        </form>`}
+
+      <h3 class="sub">🎯 יעדי תזונה ליום</h3>
+      <p class="muted">אפשר להשאיר ריק – ואז רק סופרים, בלי יעד.</p>
+      <form class="goals-form" data-form="goals">
+        ${[['kcal', 'קלוריות'], ['protein', 'חלבון (ג׳)'], ['fiber', 'סיבים (ג׳)'], ['carbs', 'פחמימות (ג׳)'], ['fat', 'שומן (ג׳)']].map(([id, l]) => `
+          <label>${l}<input type="number" inputmode="numeric" min="0" max="6000" id="goal-${id}"
+            value="${(S.getSetting('foodGoals', {}) || {})[id] || ''}" /></label>`).join('')}
+        <button class="btn-soft" type="submit">שמירת יעדים</button>
+      </form>
+
       <div class="row" style="margin-top:16px"><button class="btn-main" data-action="close-settings">סגירה</button></div>
     </section></div>`;
 }
@@ -447,16 +664,24 @@ function renderWelcome() {
 }
 
 function render() {
+  // שומרים טקסט שהוקלד ועוד לא נשלח, כדי שלא ייעלם כשהמסך מתרענן
+  const mt = document.getElementById('meal-text');
+  if (mt) ui.drafts.meal = mt.value;
+  const tt = document.getElementById('task-title');
+  if (tt) ui.drafts.task = tt.value;
+
+  const view = ui.view === 'today' ? renderToday() : ui.view === 'tasks' ? renderTasks() : renderWeek();
   root.innerHTML = `
     <div class="app">
       <header class="top">
         <div class="brand">${APP_NAME} <span>✨</span></div>
         <button class="icon-btn" data-action="open-settings" aria-label="הגדרות">⚙️</button>
       </header>
-      ${ui.view === 'today' ? renderToday() : renderWeek()}
+      ${view}
     </div>
     <nav class="tabs">
       <button class="tab ${ui.view === 'today' ? 'on' : ''}" data-action="tab" data-arg="today"><b>🌷</b>היום</button>
+      <button class="tab ${ui.view === 'tasks' ? 'on' : ''}" data-action="tab" data-arg="tasks"><b>📋</b>משימות</button>
       <button class="tab ${ui.view === 'week' ? 'on' : ''}" data-action="tab" data-arg="week"><b>📅</b>השבוע</button>
     </nav>
     ${ui.settings ? renderSettings() : ''}
@@ -530,6 +755,44 @@ function act(action, arg, ev) {
       ui.welcome = null; ui.view = 'week'; ui.weekKey = S.weekStart(S.addDays(S.todayKey(), -1)); break;
     case 'light-on': S.setLightMode(true); toast('יום קליל – רק המינימום 🧳'); break;
     case 'light-off': S.setLightMode(false); toast('חזרה לשגרה 🌷'); break;
+    // אוכל
+    case 'meal-factor': if (ui.mealDraft) ui.mealDraft.factor = Number(arg); break;
+    case 'meal-cancel': ui.mealDraft = null; break;
+    case 'meal-save': {
+      const draft = ui.mealDraft;
+      if (!draft) return;
+      S.addMeal(draft.key, scaledMeal(draft));
+      ui.mealDraft = null; ui.drafts.meal = '';
+      const mt = document.getElementById('meal-text'); if (mt) mt.value = '';
+      positive = true; toast('נרשם 🍽️✨'); break;
+    }
+    case 'meal-again': {
+      const m = recentList[Number(arg)];
+      if (!m) return;
+      const { id, at, ...copy } = m;
+      S.addMeal(key, copy); positive = true; toast('נרשם שוב 🍽️'); break;
+    }
+    case 'meal-del':
+      if (!confirm('למחוק את הארוחה?')) return;
+      S.removeMeal(key, arg); break;
+    case 'gemini-test':
+      G.testKey().then(() => toast('Gemini מחובר ✓')).catch(() => toast('החיבור נכשל – כדאי לבדוק את המפתח'));
+      return;
+    case 'gemini-remove': G.setKey(''); toast('נותק'); break;
+    // משימות
+    case 'task-deadline': ui.taskDeadline = arg || null; break;
+    case 'task-size': ui.taskSize = arg; break;
+    case 'task-toggle': {
+      const t = S.getTasks().find((x) => x.id === arg);
+      if (!t) return;
+      S.updateTask(arg, t.done ? { done: false, doneOn: null } : { done: true, doneOn: S.todayKey() });
+      if (!t.done) { positive = true; toast('בוצע! ✨'); }
+      break;
+    }
+    case 'task-later': S.updateTask(arg, { notBefore: S.addDays(S.todayKey(), 1) }); toast('הועבר ליום אחר 🌿'); break;
+    case 'task-del':
+      if (!confirm('למחוק את המשימה?')) return;
+      S.removeTask(arg); break;
     case 'backup': doBackup(); return;
     case 'backup-snooze': S.setSetting('backupSnooze', S.todayKey()); break;
     case 'backup-every': S.setSetting('backupEveryDays', Number(arg)); break;
@@ -561,8 +824,76 @@ document.addEventListener('click', (ev) => {
   act(el.dataset.action, el.dataset.arg, ev);
 });
 
+const GEMINI_ERRORS = { 429: 'הגעת למכסה החינמית לעכשיו', 400: 'המפתח לא תקין', 401: 'המפתח לא תקין', 403: 'המפתח לא תקין' };
+
+async function submitMeal(form) {
+  const input = form.querySelector('#meal-text');
+  const text = input.value.trim();
+  if (!text || ui.mealLoading) return;
+  const key = ui.key;
+  ui.drafts.meal = text;
+  ui.mealLoading = true; ui.mealError = null;
+  render();
+  try {
+    const items = await G.estimateMeal(text);
+    ui.mealDraft = { key, text, items, factor: 1 };
+  } catch (e) {
+    ui.mealError = GEMINI_ERRORS[e.status] || (navigator.onLine ? 'לא הצלחתי לקבל הערכה' : 'אין אינטרנט כרגע');
+  }
+  ui.mealLoading = false;
+  render();
+}
+
 document.addEventListener('submit', (ev) => {
-  if (ev.target.dataset.form !== 'water') return;
+  const form = ev.target.dataset.form;
+  if (form && form !== 'water') {
+    ev.preventDefault();
+    if (form === 'meal') { submitMeal(ev.target); return; }
+    if (form === 'meal-manual') {
+      const kcal = Math.round(Number(document.getElementById('meal-kcal').value));
+      if (!kcal || kcal <= 0 || kcal > 5000) { toast('כמות לא תקינה'); return; }
+      const text = ui.drafts.meal || document.getElementById('meal-text')?.value.trim() || 'ארוחה';
+      S.addMeal(ui.key, { text, items: [], kcal, protein: 0, carbs: 0, fat: 0, fiber: 0 });
+      ui.mealError = null; ui.drafts.meal = '';
+      const mt = document.getElementById('meal-text'); if (mt) mt.value = '';
+      render(); toast('נרשם 🍽️');
+      return;
+    }
+    if (form === 'gemini') {
+      const k = document.getElementById('gemini-key').value.trim();
+      if (!k) return;
+      G.setKey(k);
+      render();
+      G.testKey().then(() => toast('Gemini מחובר ✓')).catch(() => {
+        G.setKey(''); render(); toast('המפתח לא עבד – כדאי להעתיק אותו שוב');
+      });
+      return;
+    }
+    if (form === 'goals') {
+      const goals = {};
+      ['kcal', 'protein', 'fiber', 'carbs', 'fat'].forEach((id) => {
+        const v = Math.round(Number(document.getElementById(`goal-${id}`).value));
+        if (v > 0) goals[id] = v;
+      });
+      S.setSetting('foodGoals', goals);
+      render(); toast('היעדים נשמרו 🎯');
+      return;
+    }
+    if (form === 'task') {
+      const input = document.getElementById('task-title');
+      const title = input.value.trim();
+      if (!title) { toast('מה המשימה?'); return; }
+      S.addTask({ title, deadline: ui.taskDeadline, size: ui.taskSize });
+      input.value = ''; ui.drafts.task = ''; ui.taskDeadline = null; ui.taskSize = 'm';
+      const { days } = P.plan();
+      const placed = Object.keys(days).find((k) => days[k].some((t) => t.title === title));
+      render();
+      toast(placed ? `נכנסה ל${dayLabel(placed)} ✨` : 'נוספה ✨');
+      return;
+    }
+    return;
+  }
+  if (form !== 'water') return;
   ev.preventDefault();
   const ml = Math.round(Number(document.getElementById('water-ml').value));
   if (!ml || ml <= 0 || ml > 3000) { toast('כמות לא תקינה'); return; }
@@ -576,6 +907,7 @@ document.addEventListener('submit', (ev) => {
 });
 
 document.addEventListener('change', async (ev) => {
+  if (ev.target.id === 'task-date') { ui.taskDeadline = ev.target.value || null; render(); return; }
   if (ev.target.id !== 'import-file') return;
   const file = ev.target.files[0];
   if (!file) return;
