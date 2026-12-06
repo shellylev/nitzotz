@@ -158,6 +158,7 @@ function renderFood(key, d) {
     html += `<form class="meal-form" data-form="meal">
         <textarea id="meal-text" rows="2" placeholder="מה אכלת? למשל: קערת אורז עם עדשים וכף טחינה">${esc(ui.drafts.meal)}</textarea>
         <button class="btn-main" type="submit" ${ui.mealLoading ? 'disabled' : ''}>${ui.mealLoading ? 'מעריכה… ✨' : 'הערכה ✨'}</button>
+        ${ui.mealLoading ? '<button class="link-today" type="button" data-action="meal-stop">ביטול</button>' : ''}
       </form>`;
     if (ui.mealError) {
       html += `<p class="muted">${ui.mealError}. אפשר לנסות שוב, או לרשום קלוריות ידנית:</p>
@@ -789,6 +790,7 @@ function act(action, arg, ev) {
     // אוכל
     case 'meal-factor': if (ui.mealDraft) ui.mealDraft.factor = Number(arg); break;
     case 'meal-cancel': ui.mealDraft = null; break;
+    case 'meal-stop': G.cancel(); return;
     case 'meal-save': {
       const draft = ui.mealDraft;
       if (!draft) return;
@@ -807,7 +809,9 @@ function act(action, arg, ev) {
       if (!confirm('למחוק את הארוחה?')) return;
       S.removeMeal(key, arg); break;
     case 'gemini-test':
-      G.testKey().then(() => toast('Gemini מחובר ✓')).catch(() => toast('החיבור נכשל – כדאי לבדוק את המפתח'));
+      toast('בודקת…');
+      G.testKey().then((m) => toast(`Gemini מחובר ✓ (${m})`))
+        .catch((e) => toast(`החיבור נכשל (${e.status || e.reason || e.message})`));
       return;
     case 'gemini-remove': G.setKey(''); toast('נותק'); break;
     // משימות
@@ -870,7 +874,10 @@ async function submitMeal(form) {
     const items = await G.estimateMeal(text);
     ui.mealDraft = { key, text, items, factor: 1 };
   } catch (e) {
-    ui.mealError = GEMINI_ERRORS[e.status] || (navigator.onLine ? 'לא הצלחתי לקבל הערכה' : 'אין אינטרנט כרגע');
+    if (e.reason === 'cancel') ui.mealError = null;
+    else if (e.reason === 'timeout') ui.mealError = 'Gemini לא ענה בזמן';
+    else if (!navigator.onLine || e.reason === 'network') ui.mealError = 'אין חיבור ל-Gemini כרגע';
+    else ui.mealError = GEMINI_ERRORS[e.status] || `לא הצלחתי לקבל הערכה (${e.status || e.message})`;
   }
   ui.mealLoading = false;
   render();
@@ -903,8 +910,9 @@ document.addEventListener('submit', (ev) => {
       if (!k) return;
       G.setKey(k);
       render();
-      G.testKey().then(() => toast('Gemini מחובר ✓')).catch(() => {
-        G.setKey(''); render(); toast('המפתח לא עבד – כדאי להעתיק אותו שוב');
+      G.testKey().then((m) => toast(`Gemini מחובר ✓ (${m})`)).catch((e) => {
+        if ([400, 401, 403].includes(e.status)) { G.setKey(''); render(); toast('המפתח לא עבד – כדאי להעתיק אותו שוב'); }
+        else toast(`נשמר, אבל הבדיקה לא הצליחה כרגע (${e.status || e.reason})`);
       });
       return;
     }

@@ -14,12 +14,30 @@ export function setKey(k) {
   localStorage.removeItem(MODEL_STORE);
 }
 
+// בקשה שנתקעת מתבטלת אחרי זמן קצוב, וגם אפשר לבטל ידנית (signal מבחוץ)
+const TIMEOUT_MS = 30000;
+let current = null;
+export function cancel() { if (current) current.abort('cancel'); }
+
 async function call(path, body) {
-  const res = await fetch(`${API}/${path}`, {
-    method: body ? 'POST' : 'GET',
-    headers: { 'x-goog-api-key': getKey(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const ctrl = new AbortController();
+  current = ctrl;
+  const timer = setTimeout(() => ctrl.abort('timeout'), TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetch(`${API}/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'x-goog-api-key': getKey(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    const err = new Error('network');
+    err.reason = ctrl.signal.aborted ? String(ctrl.signal.reason || 'timeout') : 'network';
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
     const err = new Error(`gemini ${res.status}`);
     err.status = res.status;
@@ -50,7 +68,17 @@ async function pickModel() {
 
 export async function testKey() {
   localStorage.removeItem(MODEL_STORE);
-  return pickModel();
+  const model = await pickModel();
+  await call(`${model}:generateContent`, {
+    contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+    generationConfig: { maxOutputTokens: 5 },
+  });
+  return model.replace('models/', '');
+}
+
+// מודלים מסדרה 2.5 "חושבים" לפני שהם עונים – לא צריך את זה להערכת ארוחה, וזה מאט מאוד
+function speed(model) {
+  return /gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {};
 }
 
 const SCHEMA = {
@@ -90,14 +118,19 @@ export async function estimateMeal(text) {
     generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0.2 },
   };
   let model = await pickModel();
+  const send = (m, fast) => call(`${m}:generateContent`,
+    { ...body, generationConfig: { ...body.generationConfig, ...(fast ? speed(m) : {}) } });
   let data;
   try {
-    data = await call(`${model}:generateContent`, body);
+    data = await send(model, true);
   } catch (e) {
-    if (e.status !== 404) throw e;
-    localStorage.removeItem(MODEL_STORE); // המודל הוסר – בוחרים מחדש פעם אחת
-    model = await pickModel();
-    data = await call(`${model}:generateContent`, body);
+    if (e.status === 404) { // המודל הוסר – בוחרים מחדש פעם אחת
+      localStorage.removeItem(MODEL_STORE);
+      model = await pickModel();
+      data = await send(model, true);
+    } else if (e.status === 400 && Object.keys(speed(model)).length) {
+      data = await send(model, false); // המודל לא מכיר את הגדרת המהירות – בלעדיה
+    } else throw e;
   }
   const raw = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
   const parsed = JSON.parse(raw);
