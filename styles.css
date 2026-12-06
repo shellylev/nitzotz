@@ -341,3 +341,12 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 }
 .sad-add input { width: auto; text-align: start; }
 .x:disabled { opacity: 0.25; }
+
+/* gemini diagnostics */
+.diag { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.diag li { display: flex; gap: 8px; padding: 6px 8px; border-radius: 10px; background: var(--lav-soft); line-height: 1.4; }
+.diag li small { flex: none; color: var(--muted); min-width: 42px; direction: ltr; text-align: end; }
+.diag li span { word-break: break-word; }
+.diag-prompt { margin-top: 10px; font-size: 13px; }
+.diag-prompt summary { cursor: pointer; color: var(--lav); }
+.diag-prompt pre { white-space: pre-wrap; font: inherit; background: var(--lav-soft); padding: 8px 10px; border-radius: 10px; }

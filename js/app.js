@@ -161,7 +161,8 @@ function renderFood(key, d) {
         ${ui.mealLoading ? '<button class="link-today" type="button" data-action="meal-stop">ביטול</button>' : ''}
       </form>`;
     if (ui.mealError) {
-      html += `<p class="muted">${ui.mealError}. אפשר לנסות שוב, או לרשום קלוריות ידנית:</p>
+      html += `<p class="muted">${ui.mealError}. אפשר לנסות שוב, או לרשום קלוריות ידנית:
+          <button class="link-today" data-action="open-settings">🔍 מה קרה?</button></p>
         <form class="water-custom" data-form="meal-manual">
           <input type="number" inputmode="numeric" min="1" max="5000" id="meal-kcal" placeholder="קלוריות" />
           <button class="btn-soft" type="submit">הוספה</button>
@@ -656,6 +657,8 @@ function renderSettings() {
           <button class="btn-soft" type="submit">שמירה</button>
         </form>`}
 
+      ${renderDiag()}
+
       <h3 class="sub">🎯 יעדי תזונה ליום</h3>
       <p class="muted">אפשר להשאיר ריק – ואז רק סופרים, בלי יעד.</p>
       <form class="goals-form" data-form="goals">
@@ -667,6 +670,25 @@ function renderSettings() {
 
       <div class="row" style="margin-top:16px"><button class="btn-main" data-action="close-settings">סגירה</button></div>
     </section></div>`;
+}
+
+function diagText(log) {
+  return `ניצוץ – אבחון Gemini (${log.at})\n` +
+    log.steps.map((x) => `${(x.ms / 1000).toFixed(1)}s  ${x.msg}`).join('\n');
+}
+
+function renderDiag() {
+  const log = G.lastLog();
+  return `<h3 class="sub">🔍 מה קרה בבקשה האחרונה</h3>
+    ${log ? `<p class="muted" style="margin:0 0 6px">${esc(log.at)}</p>
+      <ol class="diag">${log.steps.map((x) =>
+        `<li><small>${(x.ms / 1000).toFixed(1)} ש׳</small><span>${esc(x.msg)}</span></li>`).join('')}</ol>
+      <div class="row"><button class="btn-soft" data-action="diag-copy">📋 העתקת היומן</button></div>`
+    : '<p class="muted">עוד לא נשלחה בקשה מאז העדכון.</p>'}
+    <details class="diag-prompt"><summary>ההוראות הקבועות שנשלחות ל-Gemini</summary>
+      <pre>${esc(G.INSTRUCTIONS)}</pre>
+      <p class="muted">אחריהן נשלח רק הטקסט שכתבת, ובקשה להחזיר רשימת רכיבים עם מספרים במבנה קבוע.</p>
+    </details>`;
 }
 
 function renderWelcome() {
@@ -791,6 +813,14 @@ function act(action, arg, ev) {
     case 'meal-factor': if (ui.mealDraft) ui.mealDraft.factor = Number(arg); break;
     case 'meal-cancel': ui.mealDraft = null; break;
     case 'meal-stop': G.cancel(); return;
+    case 'diag-copy': {
+      const log = G.lastLog();
+      if (!log) return;
+      navigator.clipboard.writeText(diagText(log))
+        .then(() => toast('הועתק – אפשר להדביק לי 📋'))
+        .catch(() => toast('לא הצלחתי להעתיק – אפשר לצלם מסך'));
+      return;
+    }
     case 'meal-save': {
       const draft = ui.mealDraft;
       if (!draft) return;
