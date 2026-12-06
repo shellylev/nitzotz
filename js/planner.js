@@ -25,7 +25,15 @@ export function plan() {
   const flags = {};
   const put = (k, t) => { (days[k] = days[k] || []).push(t); load[k] = (load[k] || 0) + sizeMin(t); };
 
-  open.forEach((t) => {
+  // משימות שהועברו ידנית ליום מסוים ("להעביר להיום/למחר") – נשארות בו, גם אם הוא מלא.
+  // אם היום הזה עבר והמשימה לא בוצעה – היא חוזרת לשיבוץ האוטומטי.
+  const pinned = (t) => t.pinDay && t.pinDay >= today;
+  open.filter(pinned).forEach((t) => {
+    if (t.deadline && t.deadline < t.pinDay) flags[t.id] = 'late';
+    put(t.pinDay, t);
+  });
+
+  open.filter((t) => !pinned(t)).forEach((t) => {
     const start = t.notBefore && t.notBefore > today ? t.notBefore : today;
     const min = sizeMin(t);
 

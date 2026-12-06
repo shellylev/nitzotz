@@ -189,7 +189,8 @@ function taskRow(t, flags, opts = {}) {
   return `<div class="task ${t.done ? 'done' : ''}">
     <button class="task-box" data-action="task-toggle" data-arg="${t.id}" aria-label="בוצע">${t.done ? '✓' : ''}</button>
     <div class="task-main"><span>${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
-    ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-later" data-arg="${t.id}">לא היום</button>` : ''}
+    ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-tomorrow" data-arg="${t.id}">להעביר למחר</button>` : ''}
+    ${!t.done && opts.now ? `<button class="btn-soft tiny" data-action="task-today" data-arg="${t.id}">להעביר להיום</button>` : ''}
     ${opts.del ? `<button class="x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקה">×</button>` : ''}
   </div>`;
 }
@@ -240,7 +241,7 @@ function renderTasks() {
     html += `<div class="plan-day ${k === today ? 'now' : ''}">
       <div class="plan-head"><b>${dayLabel(k)}</b>
         <small class="muted">${load[k] || 0}${cap ? ` / ${cap}` : ''} דק׳</small></div>
-      ${(days[k] || []).map((t) => taskRow(t, flags, { later: k === today, del: true })).join('')}
+      ${(days[k] || []).map((t) => taskRow(t, flags, { later: k === today, now: k !== today, del: true })).join('')}
       ${k === today ? doneToday.map((t) => taskRow(t, flags, { del: true })).join('') : ''}
     </div>`;
   });
@@ -819,7 +820,8 @@ function act(action, arg, ev) {
       if (!t.done) { positive = true; toast('בוצע! ✨'); }
       break;
     }
-    case 'task-later': S.updateTask(arg, { notBefore: S.addDays(S.todayKey(), 1) }); toast('הועבר ליום אחר 🌿'); break;
+    case 'task-tomorrow': S.updateTask(arg, { pinDay: S.addDays(S.todayKey(), 1), notBefore: null }); toast('הועבר למחר 🌿'); break;
+    case 'task-today': S.updateTask(arg, { pinDay: S.todayKey(), notBefore: null }); toast('הועבר להיום ✨'); break;
     case 'task-del':
       if (!confirm('למחוק את המשימה?')) return;
       S.removeTask(arg); break;
