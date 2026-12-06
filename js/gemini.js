@@ -12,7 +12,7 @@ export function setKey(k) {
   if (k) localStorage.setItem(KEY_STORE, k.trim());
   else localStorage.removeItem(KEY_STORE);
   localStorage.removeItem(MODEL_STORE);
-  localStorage.removeItem('nitzotz.geminiModels');
+  localStorage.removeItem('nitzotz.geminiModels2');
 }
 
 // ---- יומן אבחון: מה קרה בכל שלב של הבקשה האחרונה (בלי המפתח) ----
@@ -36,10 +36,10 @@ const TIMEOUT_MS = 20000;
 let current = null;
 export function cancel() { if (current) current.abort('cancel'); }
 
-async function call(path, body) {
+async function call(path, body, timeoutMs = TIMEOUT_MS) {
   const ctrl = new AbortController();
   current = ctrl;
-  const timer = setTimeout(() => ctrl.abort('timeout'), TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort('timeout'), timeoutMs);
   let res;
   step(`שולחת: ${body ? 'POST' : 'GET'} ${path}`);
   try {
@@ -53,7 +53,7 @@ async function call(path, body) {
     const err = new Error('network');
     err.reason = ctrl.signal.aborted ? String(ctrl.signal.reason || 'timeout') : 'network';
     step(err.reason === 'cancel' ? '⛔ בוטל ידנית' : err.reason === 'timeout'
-      ? `⏱️ אין תשובה אחרי ${TIMEOUT_MS / 1000} שניות`
+      ? `⏱️ אין תשובה אחרי ${timeoutMs / 1000} שניות`
       : `❌ שגיאת רשת: ${e.name}: ${e.message}`);
     throw err;
   } finally {
@@ -73,9 +73,10 @@ async function call(path, body) {
 }
 
 // ---- בחירת מודל ----
-// מדרגים את מודלי ה-Flash הזמינים (החדש קודם, אחריהם Flash-Lite). אם מודל לא עונה בזמן –
+// מדרגים לפי מהירות: 2.5 Flash (בלי "חשיבה") ו-Flash-Lite קודם, ורק אחריהם ה-Flash החדש ביותר.
+// (באבחון: מודלי 3.x בשכבת החינם לא ענו גם אחרי 20 שניות.) אם מודל לא עונה בזמן –
 // עוברים לבא בתור, וזוכרים את המודל שעבד כדי להתחיל ממנו בפעם הבאה.
-const MODELS_STORE = 'nitzotz.geminiModels';
+const MODELS_STORE = 'nitzotz.geminiModels2'; // שם חדש = דירוג חדש גם למי שכבר שמר רשימה
 const MAX_TRIES = 3;
 
 async function rankedModels() {
@@ -92,12 +93,14 @@ async function rankedModels() {
     const desc = (a, b) => ver(b) - ver(a);
     const flash = usable.filter((n) => /^models\/gemini-[\d.]+-flash$/.test(n)).sort(desc);
     const lite = usable.filter((n) => /^models\/gemini-[\d.]+-flash-lite$/.test(n)).sort(desc);
-    ranked = [...flash, ...lite];
+    const fast = usable.filter((n) => n === FALLBACK_MODEL);
+    const others = flash.filter((n) => n !== FALLBACK_MODEL);
+    ranked = [...fast, ...lite.slice(0, 1), ...others.slice(0, 1), ...lite.slice(1), ...others.slice(1)];
     step(`ברשימה ${models.length} מודלים; לפי הסדר: ${ranked.slice(0, 4).map((n) => n.replace('models/', '')).join(', ') || '(אין)'}`);
   } catch (e) {
     if ([400, 401, 403].includes(e.status)) throw e; // מפתח לא תקין
   }
-  if (!ranked.includes(FALLBACK_MODEL)) ranked.push(FALLBACK_MODEL);
+  if (!ranked.includes(FALLBACK_MODEL)) ranked.unshift(FALLBACK_MODEL);
   localStorage.setItem(MODELS_STORE, JSON.stringify(ranked));
   return ranked;
 }
@@ -116,15 +119,15 @@ function speed(model) {
   return {};
 }
 
-async function sendTo(model, body) {
+async function sendTo(model, body, timeoutMs) {
   const fast = speed(model);
   const withFast = { ...body, generationConfig: { ...(body.generationConfig || {}), ...fast } };
   try {
-    return await call(`${model}:generateContent`, withFast);
+    return await call(`${model}:generateContent`, withFast, timeoutMs);
   } catch (e) {
     if (e.status === 400 && Object.keys(fast).length && /thinking/i.test(e.detail || '')) {
       step('המודל לא מכיר את הגדרת המהירות – שולחת בלעדיה');
-      return call(`${model}:generateContent`, body);
+      return call(`${model}:generateContent`, body, timeoutMs);
     }
     throw e;
   }
@@ -138,7 +141,8 @@ async function generate(body) {
     const model = list[i];
     step(`מודל: ${model.replace('models/', '')}${i ? ' (ניסיון חלופי)' : ''}`);
     try {
-      const data = await sendTo(model, body);
+      // בניסיון האחרון מחכים יותר – אולי המודל פשוט איטי
+      const data = await sendTo(model, body, i === list.length - 1 ? 45000 : TIMEOUT_MS);
       if (localStorage.getItem(MODEL_STORE) !== model) {
         localStorage.setItem(MODEL_STORE, model);
         step(`מעכשיו מתחילים מהמודל ${model.replace('models/', '')}`);
