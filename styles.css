@@ -331,3 +331,13 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 .plan-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 2px; }
 .chip small { color: var(--muted); font-size: 12px; }
 .date-chip { font: inherit; font-size: 14px; color: var(--text); padding: 7px 10px; }
+
+/* sadhana editor */
+.sad-edit { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.sad-row { display: flex; align-items: center; gap: 6px; }
+.sad-row input, .sad-add input {
+  flex: 1; padding: 8px 12px; border-radius: 12px; font: inherit; font-size: 16px;
+  border: 1.5px solid var(--card-border); background: var(--card); color: var(--text);
+}
+.sad-add input { width: auto; text-align: start; }
+.x:disabled { opacity: 0.25; }

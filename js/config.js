@@ -1,4 +1,4 @@
-// הגדרות התוכן של האפליקציה – כאן משנים רשימות ויעדים.
+// הגדרות התוכן של האפליקציה – כאן משנים רשימות ויעדים. (רשימת הסאדהנה כאן היא ברירת המחדל; עורכים אותה מתוך ההגדרות)
 
 export const APP_NAME = 'ניצוץ';
 
@@ -17,7 +17,9 @@ export const SADHANA_WEEKLY_GOAL = 5;
 
 export const VITAMIN_SLOTS = [
   { id: 'morning', name: 'בוקר', icon: '🌅', fromHour: 0, items: [
-    { id: 'iron', name: 'קומפלקס ברזל' },
+    { id: 'iron', name: 'ברזל' },
+    { id: 'b12', name: 'B12' },
+    { id: 'creatine', name: 'קריאטין' },
   ]},
   { id: 'noon', name: 'צהריים', icon: '☀️', fromHour: 11, items: [
     { id: 'vitD', name: 'ויטמין D' },
@@ -32,7 +34,7 @@ export const VITAMIN_SLOTS = [
 // מצב "שגרה שונה" (אצל אמא, טיול, יום עמוס): יום מלא = מינימום קטן ושלם
 export const LIGHT = {
   sadhanaMin: 1,
-  waterCups: 3, // 3 כוסות של 330 = 990 מ״ל (בערך ליטר)
+  waterCups: 4, // 4 כוסות של 250 = ליטר
 };
 
 // אחרי כמה ימים רצופים בלי רישום מופיע מסך "ברוכה השבה"
@@ -51,8 +53,8 @@ export const TASK_LIGHT_MINUTES = 30;
 
 export const WATER = {
   goalMl: 1500,
-  cupMl: 330,
-  otherSizes: [150, 250, 500, 750],
+  cupMl: 250,
+  otherSizes: [150, 330, 500, 750],
   // שעות היום הפעילות – לחישוב "איפה אני אמורה להיות עכשיו"
   dayStartHour: 8,
   dayEndHour: 21,

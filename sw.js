@@ -1,5 +1,5 @@
 // Service worker: קודם מנסה רשת (כדי לקבל עדכונים), ובלי רשת – מהזיכרון.
-const CACHE = 'nitzotz-v4';
+const CACHE = 'nitzotz-v5';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/store.js', 'js/config.js', 'js/gemini.js', 'js/planner.js',

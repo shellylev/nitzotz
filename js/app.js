@@ -4,6 +4,9 @@ import * as G from './gemini.js';
 import * as P from './planner.js';
 
 const ALL_VIT = VITAMIN_SLOTS.flatMap((s) => s.items);
+// רשימת הסאדהנה: מה שנערך בהגדרות, ואם לא נערך – ברירת המחדל
+const sad = () => S.getSetting('sadhanaList', null) || SADHANA;
+const setSad = (list) => S.setSetting('sadhanaList', list);
 const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const DAY_SHORT = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 
@@ -263,7 +266,7 @@ function dayStats(key) {
   const d = S.getDay(key);
   if (!d) return null;
   return {
-    sad: SADHANA.filter((x) => d.sadhana[x.id]).length,
+    sad: sad().filter((x) => d.sadhana[x.id]).length,
     vit: ALL_VIT.filter((x) => d.vitamins[x.id]).length,
     water: d.waterMl || 0,
   };
@@ -351,7 +354,7 @@ function nextStep(key) {
     return { what: 'כוס מים 💧', sub: 'כדי להישאר בקצב של היום', btn: 'שתיתי כוס', action: 'water-add' };
   }
 
-  if (!SADHANA.some((x) => d.sadhana[x.id])) {
+  if (!sad().some((x) => d.sadhana[x.id])) {
     return light
       ? { what: 'תרגיל אחד מהסאדהנה 🌸', sub: 'היום זה כל מה שצריך', btn: 'לתרגול', action: 'scroll', arg: 'sadhana' }
       : { what: 'סאדהנה 🌸', sub: 'אפילו תרגיל אחד נחשב', btn: 'לתרגול', action: 'scroll', arg: 'sadhana' };
@@ -490,20 +493,20 @@ function renderToday() {
   html += '</section>';
 
   // sadhana
-  const sadDone = SADHANA.filter((x) => d.sadhana[x.id]).length;
+  const sadDone = sad().filter((x) => d.sadhana[x.id]).length;
   const weekN = sadhanaWeek(key);
   let dots = '';
   for (let i = 0; i < SADHANA_WEEKLY_GOAL; i++) dots += `<span class="dot ${i < weekN ? 'on' : ''}"></span>`;
   html += `
     <section class="card" id="sadhana">
-      <h2>🌸 סאדהנה <span class="count">${sadDone}/${SADHANA.length}</span>
-        ${sadDone < SADHANA.length ? '<button class="btn-soft" data-action="sad-all">הכל ✓</button>' : ''}</h2>
+      <h2>🌸 סאדהנה <span class="count">${sadDone}/${sad().length}</span>
+        ${sadDone < sad().length ? '<button class="btn-soft" data-action="sad-all">הכל ✓</button>' : ''}</h2>
       ${light ? `<p class="muted" style="margin:-4px 0 10px">${sadDone >= LIGHT.sadhanaMin
         ? 'הסאדהנה של היום הושלמה 🌸 (כל תרגיל נוסף הוא בונוס)'
         : 'היום מספיק תרגיל אחד – איזה שבא לך 🌸'}</p>` : ''}
-      <div class="practice">${SADHANA.map((x) => `
+      <div class="practice">${sad().map((x) => `
         <button class="practice-item ${d.sadhana[x.id] ? 'on' : ''}" data-action="sad" data-arg="${x.id}">
-          <span class="box">${d.sadhana[x.id] ? '✓' : ''}</span>${x.name}
+          <span class="box">${d.sadhana[x.id] ? '✓' : ''}</span>${esc(x.name)}
         </button>`).join('')}
       </div>
       <div class="weekly-goal">
@@ -554,7 +557,7 @@ function renderWeek() {
   }).join('');
 
   html += `<section class="card"><h2>📅 מבט שבועי</h2><div class="grid">${head}
-    ${row('🌸 סאדהנה', (s, k) => [S.isLight(k) ? Math.min(1, s.sad / LIGHT.sadhanaMin) : s.sad / SADHANA.length, s.sad || ''], 'var(--lav)')}
+    ${row('🌸 סאדהנה', (s, k) => [S.isLight(k) ? Math.min(1, s.sad / LIGHT.sadhanaMin) : s.sad / sad().length, s.sad || ''], 'var(--lav)')}
     ${row('💊 ויטמינים', (s) => [s.vit / ALL_VIT.length, s.vit || ''], 'var(--mint)')}
     ${row('💧 מים', (s, k) => [s.water / waterGoal(k), s.water ? (s.water / 1000).toFixed(1) : ''], 'var(--sky)')}
     </div>
@@ -569,7 +572,7 @@ function renderWeek() {
 
   // which practices on which days
   html += `<section class="card"><h2>🌸 מה תרגלתי בכל יום</h2><div class="grid">${head}` +
-    SADHANA.map((x) => `<div class="rowname">${x.name}</div>` + keys.map((k) => {
+    sad().map((x) => `<div class="rowname">${esc(x.name)}</div>` + keys.map((k) => {
       if (k > today) return cell('future');
       if (S.isBreak(k)) return cell('break', 0, k);
       const d = S.getDay(k);
@@ -603,6 +606,20 @@ function renderSettings() {
     <section class="card sheet" data-stop>
       <h2>⚙️ הגדרות</h2>
       <p class="muted">כרגע הנתונים נשמרים רק במכשיר הזה.</p>
+
+      <h3 class="sub">🌸 עריכת הסאדהנה</h3>
+      <p class="muted">אפשר לשנות שם (פשוט לכתוב), להזיז למעלה, להסיר או להוסיף.</p>
+      <div class="sad-edit">${sad().map((x, i) => `
+        <div class="sad-row">
+          <input class="sad-name" data-id="${x.id}" value="${esc(x.name)}" aria-label="שם התרגיל" />
+          <button class="x" data-action="sad-up" data-arg="${x.id}" aria-label="להזיז למעלה" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="x" data-action="sad-remove" data-arg="${x.id}" aria-label="הסרה">×</button>
+        </div>`).join('')}
+      </div>
+      <form class="water-custom sad-add" data-form="sad-add">
+        <input type="text" id="sad-new" placeholder="תרגיל חדש" autocomplete="off" />
+        <button class="btn-soft" type="submit">הוספה</button>
+      </form>
 
       <h3 class="sub">💾 גיבוי לקובץ</h3>
       <p class="muted">${S.getSetting('lastBackup', null)
@@ -730,7 +747,20 @@ function act(action, arg, ev) {
     case 'week-next': ui.weekKey = S.addDays(ui.weekKey, 7); break;
     case 'open-day': ui.key = arg; ui.view = 'today'; window.scrollTo(0, 0); break;
     case 'sad': positive = S.toggleSadhana(key, arg); break;
-    case 'sad-all': S.setSadhana(key, SADHANA.map((x) => x.id), true); positive = true; break;
+    case 'sad-all': S.setSadhana(key, sad().map((x) => x.id), true); positive = true; break;
+    case 'sad-up': {
+      const list = [...sad()];
+      const i = list.findIndex((x) => x.id === arg);
+      if (i > 0) { [list[i - 1], list[i]] = [list[i], list[i - 1]]; setSad(list); }
+      break;
+    }
+    case 'sad-remove': {
+      const list = sad();
+      if (list.length <= 1) { toast('צריך להשאיר לפחות תרגיל אחד'); return; }
+      const x = list.find((y) => y.id === arg);
+      if (!confirm(`להסיר את "${x.name}" מהרשימה?`)) return;
+      setSad(list.filter((y) => y.id !== arg)); toast('הוסר'); break;
+    }
     case 'vit': positive = S.toggleVitamin(key, arg); break;
     case 'slot-all': {
       const slot = VITAMIN_SLOTS.find((s) => s.id === arg);
@@ -809,7 +839,7 @@ function act(action, arg, ev) {
   if (after) {
     if (before.sad === 0 && after.sad === 1) {
       toast(S.isLight(key) ? 'הסאדהנה של היום הושלמה 🌸' : 'התחלת! כל תרגיל נחשב ✨');
-    } else if (before.sad < SADHANA.length && after.sad === SADHANA.length) toast('כל הסאדהנה הושלמה! 🌸');
+    } else if (before.sad < sad().length && after.sad === sad().length) toast('כל הסאדהנה הושלמה! 🌸');
     if (before.vit < ALL_VIT.length && after.vit === ALL_VIT.length) toast('כל הוויטמינים נלקחו 💊✨');
     const goal = waterGoal(key);
     if (before.water < goal && after.water >= goal) toast('הגעת ליעד המים! 💧🎉');
@@ -849,6 +879,13 @@ document.addEventListener('submit', (ev) => {
   if (form && form !== 'water') {
     ev.preventDefault();
     if (form === 'meal') { submitMeal(ev.target); return; }
+    if (form === 'sad-add') {
+      const name = document.getElementById('sad-new').value.trim();
+      if (!name) return;
+      setSad([...sad(), { id: `p${Date.now().toString(36)}`, name: name.slice(0, 60) }]);
+      render(); toast('נוסף 🌸');
+      return;
+    }
     if (form === 'meal-manual') {
       const kcal = Math.round(Number(document.getElementById('meal-kcal').value));
       if (!kcal || kcal <= 0 || kcal > 5000) { toast('כמות לא תקינה'); return; }
@@ -908,6 +945,13 @@ document.addEventListener('submit', (ev) => {
 
 document.addEventListener('change', async (ev) => {
   if (ev.target.id === 'task-date') { ui.taskDeadline = ev.target.value || null; render(); return; }
+  if (ev.target.classList.contains('sad-name')) {
+    const name = ev.target.value.trim();
+    if (!name) { render(); return; } // שם ריק – חוזרים לשם הקודם
+    setSad(sad().map((x) => (x.id === ev.target.dataset.id ? { ...x, name: name.slice(0, 60) } : x)));
+    toast('נשמר 🌸');
+    return;
+  }
   if (ev.target.id !== 'import-file') return;
   const file = ev.target.files[0];
   if (!file) return;
