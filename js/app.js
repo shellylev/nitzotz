@@ -1,4 +1,4 @@
-import { APP_NAME, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS, TASK_SIZES } from './config.js';
+import { APP_NAME, APP_VERSION, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS, TASK_SIZES } from './config.js';
 import * as S from './store.js';
 import * as G from './gemini.js';
 import * as P from './planner.js';
@@ -669,6 +669,7 @@ function renderSettings() {
       </form>
 
       <div class="row" style="margin-top:16px"><button class="btn-main" data-action="close-settings">סגירה</button></div>
+      <p class="muted" style="text-align:center;margin:12px 0 0;font-size:12px">גרסה ${APP_VERSION}</p>
     </section></div>`;
 }
 
