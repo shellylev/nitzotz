@@ -341,3 +341,32 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 }
 .sad-add input { width: auto; text-align: start; }
 .x:disabled { opacity: 0.25; }
+
+/* semester: course colors */
+:root { --stone: #c9c2d6; --stone-soft: #f1eef6; --gold-soft: #fff6dc; }
+@media (prefers-color-scheme: dark) { :root { --stone-soft: #3a3545; --gold-soft: #4a4128; } }
+.c-lav { --c: var(--lav); --c-soft: var(--lav-soft); }
+.c-mint { --c: var(--mint); --c-soft: var(--mint-soft); }
+.c-sky { --c: var(--sky); --c-soft: var(--sky-soft); }
+.c-pink { --c: var(--pink); --c-soft: var(--pink-soft); }
+.c-peach { --c: var(--peach); --c-soft: var(--peach-soft); }
+.c-gold { --c: var(--gold); --c-soft: var(--gold-soft); }
+.c-stone { --c: var(--stone); --c-soft: var(--stone-soft); }
+.task.has-course { border-inline-start: 4px solid var(--c); padding-inline-start: 8px; }
+.course-tag { background: var(--c-soft); color: var(--text); padding: 1px 7px; border-radius: 999px; }
+.rolled { background: #ffb36b; color: #4a2208; padding: 1px 7px; border-radius: 999px; font-weight: 600; }
+.task.is-rolled { background: linear-gradient(90deg, transparent, var(--peach-soft)); }
+.course-bar { padding: 12px; }
+.chips.scroll { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.chips.scroll .chip { white-space: nowrap; flex: none; }
+.course-chip { border-color: var(--c); }
+.course-chip.on { background: var(--c); border-color: var(--c); color: #2b2440; }
+.seg { display: flex; margin-top: 10px; background: var(--lav-soft); border-radius: 999px; padding: 3px; }
+.seg button { flex: 1; padding: 7px; border-radius: 999px; font-size: 14px; color: var(--muted); }
+.seg button.on { background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
+.week-sep { margin: 14px 4px 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.event { display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  padding: 6px 10px; margin: 4px 0; border-radius: 12px; background: var(--c-soft, var(--lav-soft)); font-size: 14px; }
+.event.exam { border: 1.5px solid var(--c, var(--pink)); font-weight: 600; }
+.task .btn-soft.tiny { white-space: normal; max-width: 70px; line-height: 1.2; text-align: center; }
+.rolled, .course-tag { white-space: nowrap; display: inline-block; }

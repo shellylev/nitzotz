@@ -23,6 +23,9 @@ const ui = {
   mealDraft: null, // הערכה שחזרה מ-Gemini ומחכה לאישור
   taskDeadline: null,
   taskSize: 'm',
+  taskMode: 'days', // ימים / שבועות
+  course: null, // סינון לפי קורס
+  dayLimit: 14, // כמה ימים קדימה מוצגים בתצוגת ימים
 };
 let recentList = [];
 
@@ -181,16 +184,31 @@ function renderFood(key, d) {
 }
 
 // ---------- משימות ----------
+const courses = () => S.getSemester()?.courses || [];
+const courseOf = (id) => courses().find((c) => c.id === id) || null;
+const fmtMin = (m) => (m < 60 ? `${m} דק׳` : `${r1(m / 60)} ש׳`);
+const KIND_ICON = { catchup: '🎧', hw: '✍️', lab: '🧪', exam: '📚' };
+
 function taskRow(t, flags, opts = {}) {
   const size = TASK_SIZES.find((s) => s.id === t.size) || TASK_SIZES[1];
-  const meta = [size.name];
+  const c = t.course ? courseOf(t.course) : null;
+  const meta = [];
+  if (opts.day) meta.push(`<b>${dayLabel(opts.day)}</b>`);
+  if (c && !opts.noCourse) meta.push(`<span class="course-tag c-${esc(c.color)}">${esc(c.short || c.name)}</span>`);
+  meta.push(t.min ? fmtMin(t.min) : size.name);
   if (t.deadline) meta.push(`עד ${dayLabel(t.deadline)}`);
   const flag = flags && flags[t.id];
   if (flag === 'late') meta.push('⏰ הדדליין עבר');
   if (flag === 'tight') meta.push('🔥 צפוף');
-  return `<div class="task ${t.done ? 'done' : ''}">
+  const rolled = P.rolledFrom(t);
+  if (rolled) {
+    const from = rolled === S.addDays(S.todayKey(), -1) ? 'אתמול' : dayLabel(rolled);
+    meta.push(`<span class="rolled">נדחה מ${from}</span>`);
+  }
+  const icon = KIND_ICON[t.kind] ? `${KIND_ICON[t.kind]} ` : '';
+  return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${c ? `has-course c-${esc(c.color)}` : ''}">
     <button class="task-box" data-action="task-toggle" data-arg="${t.id}" aria-label="בוצע">${t.done ? '✓' : ''}</button>
-    <div class="task-main"><span>${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
+    <div class="task-main"><span>${icon}${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
     ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-tomorrow" data-arg="${t.id}">להעביר למחר</button>` : ''}
     ${!t.done && opts.now ? `<button class="btn-soft tiny" data-action="task-today" data-arg="${t.id}">להעביר להיום</button>` : ''}
     ${opts.del ? `<button class="x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקה">×</button>` : ''}
@@ -228,26 +246,106 @@ function renderTasks() {
       <div class="row" style="margin-top:12px"><button class="btn-main" type="submit">הוספה ✨</button></div>
     </form></section>`;
 
-  const keys = Object.keys(days).sort();
-  const doneToday = P.doneOn(today);
+  const sem = S.getSemester();
+  const sel = ui.course && courseOf(ui.course) ? ui.course : null;
+  const match = (t) => !sel || t.course === sel;
+  const doneToday = P.doneOn(today).filter(match);
+  const keys = Object.keys(days).filter((k) => days[k].some(match)).sort();
+
+  // סינון לפי קורס + מעבר בין ימים לשבועות
+  if (sem) {
+    const all = S.getTasks();
+    const prog = (id) => {
+      const list = all.filter((t) => (id ? t.course === id : t.course));
+      return `${list.filter((t) => t.done).length}/${list.length}`;
+    };
+    html += `<section class="card course-bar">
+      <div class="chips scroll">
+        <button class="chip ${!sel ? 'on' : ''}" data-action="task-course" data-arg="">הכול <small>${prog(null)}</small></button>
+        ${sem.courses.map((c) => `<button class="chip course-chip c-${esc(c.color)} ${sel === c.id ? 'on' : ''}"
+          data-action="task-course" data-arg="${esc(c.id)}">${esc(c.short || c.name)} <small>${prog(c.id)}</small></button>`).join('')}
+      </div>
+      <div class="seg">
+        <button class="${ui.taskMode !== 'weeks' ? 'on' : ''}" data-action="task-mode" data-arg="days">ימים</button>
+        <button class="${ui.taskMode === 'weeks' ? 'on' : ''}" data-action="task-mode" data-arg="weeks">שבועות</button>
+      </div>
+    </section>`;
+  }
+
   if (!keys.length && !doneToday.length) {
     html += `<section class="card"><p class="muted" style="text-align:center;margin:0">אין משימות פתוחות 🌿</p></section>`;
     return html;
   }
 
-  html += '<section class="card"><h2>🗓️ התוכנית</h2>';
+  const weekTitle = (k) => {
+    const n = P.semesterWeek(k);
+    const range = `${fmtDate(k)} עד ${fmtDate(S.addDays(k, 6))}`;
+    if (!n) return `שבוע ${range}`;
+    return n <= (sem.weeks || 13) ? `שבוע ${n} בסמסטר · ${range}` : `תקופת מבחנים · ${range}`;
+  };
+  const evLine = (e) => {
+    const c = courseOf(e.course);
+    return `<div class="event ${e.kind === 'exam' ? 'exam' : ''} ${c ? `c-${esc(c.color)}` : ''}">
+      <span>${e.kind === 'exam' ? '📝' : e.kind === 'lab' ? '🧪' : '🎓'} ${esc(e.title)}</span>
+      <small class="muted" dir="ltr">${e.start ? `${e.start}${e.end ? `–${e.end}` : ''}` : ''}${e.place ? ` · ${esc(e.place)}` : ''}</small></div>`;
+  };
+  const evMatch = (e) => !sel || e.course === sel;
+
+  if (ui.taskMode === 'weeks' && sem) {
+    // תצוגת שבועות: כל שבוע ביחד, עם המבחנים שבו
+    const weeks = {};
+    keys.forEach((k) => { (weeks[S.weekStart(k)] = weeks[S.weekStart(k)] || []).push(k); });
+    (sem.events || []).filter((e) => e.kind === 'exam' && e.date >= today && evMatch(e))
+      .forEach((e) => { weeks[S.weekStart(e.date)] = weeks[S.weekStart(e.date)] || []; });
+    html += '<section class="card"><h2>🗓️ לפי שבועות</h2>';
+    Object.keys(weeks).sort().forEach((w) => {
+      const list = weeks[w].flatMap((k) => days[k].filter(match).map((t) => [k, t]));
+      const mins = list.reduce((a, [, t]) => a + P.sizeMin(t), 0);
+      const exams = (sem.events || []).filter((e) => e.kind === 'exam' && S.weekStart(e.date) === w && evMatch(e));
+      html += `<div class="plan-day ${w === S.weekStart(today) ? 'now' : ''}">
+        <div class="plan-head"><b>${weekTitle(w)}</b><small class="muted">${fmtMin(mins)}</small></div>
+        ${exams.map((e) => evLine({ ...e, title: `${e.title} – ${dayLabel(e.date)}` })).join('')}
+        ${list.map(([k, t]) => taskRow(t, flags, { day: k, del: true, noCourse: !!sel })).join('')}
+      </div>`;
+    });
+    html += `<p class="muted" style="margin:10px 0 0">משימה שלא סומנה עוברת לבד הלאה, עם סימון כתום 🧡</p></section>`;
+    return html;
+  }
+
+  // תצוגת ימים
   const shown = new Set(keys);
   if (doneToday.length) shown.add(today);
-  [...shown].sort().forEach((k) => {
-    const cap = P.dayCapacity(k);
+  if (sem) { // גם ימים עם שיעור או מבחן בלבד, בטווח המוצג
+    (sem.events || []).filter((e) => e.date >= today && evMatch(e)).forEach((e) => shown.add(e.date));
+  }
+  const all = [...shown].sort();
+  const limit = S.addDays(today, ui.dayLimit);
+  const visible = all.filter((k) => k < limit);
+  html += '<section class="card"><h2>🗓️ התוכנית</h2>';
+  let lastWeek = null;
+  visible.forEach((k) => {
+    const w = S.weekStart(k);
+    if (sem && w !== lastWeek) { html += `<div class="week-sep">${weekTitle(w)}</div>`; lastWeek = w; }
+    const list = (days[k] || []).filter(match);
+    const l = load[k] || { study: 0, reg: 0 };
+    const sCap = P.dayCapacity(k, 'study');
+    const rCap = P.dayCapacity(k, 'reg');
+    const parts = [];
+    if (sem && (l.study || sCap)) parts.push(`📚 ${fmtMin(l.study)}${sCap ? ` / ${fmtMin(sCap)}` : ''}`);
+    if (l.reg || (!sem && rCap)) parts.push(`${sem ? '📋 ' : ''}${l.reg} / ${rCap} דק׳`);
+    const away = P.awayOn(k);
     html += `<div class="plan-day ${k === today ? 'now' : ''}">
-      <div class="plan-head"><b>${dayLabel(k)}</b>
-        <small class="muted">${load[k] || 0}${cap ? ` / ${cap}` : ''} דק׳</small></div>
-      ${(days[k] || []).map((t) => taskRow(t, flags, { later: k === today, now: k !== today, del: true })).join('')}
-      ${k === today ? doneToday.map((t) => taskRow(t, flags, { del: true })).join('') : ''}
+      <div class="plan-head"><b>${dayLabel(k)}${away ? ` · ${esc(away.name)}` : ''}</b>
+        <small class="muted">${parts.join(' · ')}</small></div>
+      ${P.eventsOn(k).filter(evMatch).map(evLine).join('')}
+      ${list.map((t) => taskRow(t, flags, { later: k === today, now: k !== today, del: true, noCourse: !!sel })).join('')}
+      ${k === today ? doneToday.map((t) => taskRow(t, flags, { del: true, noCourse: !!sel })).join('') : ''}
     </div>`;
   });
-  html += `<p class="muted" style="margin:10px 0 0">משימה שלא סומנה עוברת לבד ליום הפנוי הבא 💜</p></section>`;
+  if (all.length > visible.length) {
+    html += `<div class="row"><button class="btn-soft" data-action="task-more">עוד שבועיים ›</button></div>`;
+  }
+  html += `<p class="muted" style="margin:10px 0 0">משימה שלא סומנה עוברת לבד ליום הפנוי הבא, עם סימון כתום 🧡</p></section>`;
   return html;
 }
 
@@ -256,9 +354,17 @@ function renderTodayTasks() {
   const { days, flags } = P.plan();
   const open = days[today] || [];
   const done = P.doneOn(today);
-  if (!open.length && !done.length) return '';
+  const events = P.eventsOn(today);
+  if (!open.length && !done.length && !events.length) return '';
+  const evHtml = events.map((e) => {
+    const c = courseOf(e.course);
+    return `<div class="event ${e.kind === 'exam' ? 'exam' : ''} ${c ? `c-${esc(c.color)}` : ''}">
+      <span>${e.kind === 'exam' ? '📝' : e.kind === 'lab' ? '🧪' : '🎓'} ${esc(e.title)}</span>
+      <small class="muted" dir="ltr">${e.start || ''}${e.end ? `–${e.end}` : ''}${e.place ? ` · ${esc(e.place)}` : ''}</small></div>`;
+  }).join('');
   return `<section class="card" id="tasks-today">
     <h2>📋 משימות להיום <span class="count">${done.length}/${open.length + done.length}</span></h2>
+    ${evHtml}
     ${open.map((t) => taskRow(t, flags, { later: true })).join('')}
     ${done.map((t) => taskRow(t, flags)).join('')}
     <div class="row"><button class="link-today" data-action="tab" data-arg="tasks">לכל המשימות ›</button></div>
@@ -624,6 +730,16 @@ function renderSettings() {
         <button class="btn-soft" type="submit">הוספה</button>
       </form>
 
+      <h3 class="sub">🎓 סמסטר</h3>
+      ${S.getSemester()
+        ? `<p class="muted">${esc(S.getSemester().name || 'סמסטר')} · ${courses().length} קורסים · ${S.getTasks().filter((t) => t.course).length} משימות לימוד</p>`
+        : '<p class="muted">מייבאים קובץ סמסטר (קורסים, שיעורים, מטלות ומבחנים) – והלו״ז נבנה לבד. ייבוא חוזר של קובץ מתוקן שומר את מה שכבר סומן.</p>'}
+      <div class="row">
+        <label class="btn-soft" style="cursor:pointer">⬆️ ייבוא סמסטר
+          <input type="file" accept="application/json,.json" id="semester-file" hidden></label>
+        ${S.getSemester() ? '<button class="btn-soft" data-action="semester-remove">הסרה</button>' : ''}
+      </div>
+
       <h3 class="sub">💾 גיבוי לקובץ</h3>
       <p class="muted">${S.getSetting('lastBackup', null)
         ? `גיבוי אחרון: ${fmtDate(S.getSetting('lastBackup'))}` : 'עוד לא נשמר גיבוי לקובץ'}</p>
@@ -826,7 +942,13 @@ function act(action, arg, ev) {
       if (!t.done) { positive = true; toast('בוצע! ✨'); }
       break;
     }
-    case 'task-tomorrow': S.updateTask(arg, { pinDay: S.addDays(S.todayKey(), 1), notBefore: null }); toast('הועבר למחר 🌿'); break;
+    case 'task-mode': ui.taskMode = arg; break;
+    case 'task-course': ui.course = arg || null; ui.dayLimit = 14; break;
+    case 'task-more': ui.dayLimit += 14; break;
+    case 'semester-remove':
+      if (!confirm('להסיר את הסמסטר? משימות לימוד שלא בוצעו יימחקו (מה שבוצע נשאר).')) return;
+      S.removeSemester(); ui.course = null; toast('הסמסטר הוסר'); break;
+    case 'task-tomorrow': S.updateTask(arg, { pinDay: S.addDays(S.todayKey(), 1), notBefore: null, slotDay: null }); toast('הועבר למחר 🌿'); break;
     case 'task-today': S.updateTask(arg, { pinDay: S.todayKey(), notBefore: null }); toast('הועבר להיום ✨'); break;
     case 'task-del':
       if (!confirm('למחוק את המשימה?')) return;
@@ -962,6 +1084,19 @@ document.addEventListener('change', async (ev) => {
     if (!name) { render(); return; } // שם ריק – חוזרים לשם הקודם
     setSad(sad().map((x) => (x.id === ev.target.dataset.id ? { ...x, name: name.slice(0, 60) } : x)));
     toast('נשמר 🌸');
+    return;
+  }
+  if (ev.target.id === 'semester-file') {
+    const file = ev.target.files[0];
+    if (!file) return;
+    try {
+      const r = S.importSemester(await file.text());
+      ui.settings = false; ui.view = 'tasks';
+      render();
+      toast(`נטען: ${r.courses} קורסים, ${r.tasks} משימות 🎓`);
+    } catch (e) {
+      toast('לא הצלחתי לקרוא את קובץ הסמסטר');
+    }
     return;
   }
   if (ev.target.id !== 'import-file') return;

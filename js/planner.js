@@ -1,70 +1,152 @@
 // לו"ז חכם: מחלק משימות פתוחות לימים לפי דדליין, גודל וכמה זמן יש בכל יום.
-// התוכנית מחושבת מחדש בכל פתיחה – לכן משימה שלא בוצעה "עוברת" לבד ליום הבא, בלי אשמה.
+// התוכנית מחושבת מחדש בכל פתיחה – לכן משימה שלא בוצעה "עוברת" לבד ליום הבא.
+// שתי "קופות" זמן נפרדות: לימודים (משימות של קורס) ומשימות רגילות.
 import * as S from './store.js';
 import { TASK_SIZES, TASK_DAY_MINUTES, TASK_LIGHT_MINUTES } from './config.js';
 
 const HORIZON = 60; // כמה ימים קדימה מחפשים מקום למשימה בלי דדליין
+const STUDY_LIGHT_MINUTES = 60; // ביום "שגרה שונה" – שעה לימודים לכל היותר
 
-export const sizeMin = (t) => (TASK_SIZES.find((s) => s.id === t.size) || TASK_SIZES[1]).min;
+export const sizeMin = (t) => t.min || (TASK_SIZES.find((s) => s.id === t.size) || TASK_SIZES[1]).min;
+export const isStudy = (t) => !!t.course;
 
-export function dayCapacity(key) {
+const inRange = (key, p) => p.from <= key && key <= p.to;
+
+// שיעורים ומבחנים ביום מסוים
+export function eventsOn(key) {
+  const sem = S.getSemester();
+  if (!sem) return [];
+  return (sem.events || []).filter((e) => e.date === key)
+    .sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+}
+
+export function awayOn(key) {
+  const sem = S.getSemester();
+  return sem ? (sem.away || []).find((a) => inRange(key, a)) || null : null;
+}
+
+// מספר שבוע בסמסטר (או null אם אין סמסטר / לפני תחילתו)
+export function semesterWeek(key) {
+  const sem = S.getSemester();
+  if (!sem || !sem.weekOne) return null;
+  const diff = Math.round((S.fromKey(S.weekStart(key)) - S.fromKey(S.weekStart(sem.weekOne))) / 86400000 / 7);
+  return diff >= 0 ? diff + 1 : null;
+}
+
+function studyCapacity(key) {
+  const sem = S.getSemester();
+  if (!sem) return 0;
+  if (S.fromKey(key).getDay() === 6 || awayOn(key)) return 0;
+  const evs = eventsOn(key);
+  if (evs.some((e) => e.kind === 'exam')) return 0; // יום מבחן – רק המבחן
+  const p = (sem.budget || []).find((b) => inRange(key, b));
+  if (!p) return 0;
+  const cap = evs.some((e) => e.kind === 'lesson' || e.kind === 'lab') ? p.lesson : p.free;
+  if (key === S.todayKey() && S.isLight(key)) return Math.min(cap, STUDY_LIGHT_MINUTES);
+  return cap;
+}
+
+function regularCapacity(key) {
   const custom = S.getSetting('taskDayMinutes', null);
-  const cap = (custom || TASK_DAY_MINUTES)[S.fromKey(key).getDay()];
+  let cap = (custom || TASK_DAY_MINUTES)[S.fromKey(key).getDay()];
+  const sem = S.getSemester();
+  if (sem) {
+    if (awayOn(key)) return 0;
+    const r = sem.regular && inRange(key, sem.regular) ? sem.regular : null;
+    if (r) cap = Math.min(cap, r.min);
+  }
   if (key === S.todayKey() && S.isLight(key)) return Math.min(cap, TASK_LIGHT_MINUTES);
   return cap;
 }
 
-// מחזיר { days: {key: [task]}, flags: {id: 'late'|'tight'} }
-export function plan() {
-  const today = S.todayKey();
-  const open = S.getTasks().filter((t) => !t.done).sort((a, b) =>
-    (a.deadline || '9999').localeCompare(b.deadline || '9999') || a.created - b.created);
+export function dayCapacity(key, pool = 'reg') {
+  return pool === 'study' ? studyCapacity(key) : regularCapacity(key);
+}
 
-  const days = {};
-  const load = {};
-  const flags = {};
+// מחלק קבוצת משימות לימים, לפי קופת זמן אחת
+function place(tasks, pool, days, load, flags) {
+  const today = S.todayKey();
+  const cap = (k) => dayCapacity(k, pool);
   const put = (k, t) => { (days[k] = days[k] || []).push(t); load[k] = (load[k] || 0) + sizeMin(t); };
 
   // משימות שהועברו ידנית ליום מסוים ("להעביר להיום/למחר") – נשארות בו, גם אם הוא מלא.
   // אם היום הזה עבר והמשימה לא בוצעה – היא חוזרת לשיבוץ האוטומטי.
   const pinned = (t) => t.pinDay && t.pinDay >= today;
-  open.filter(pinned).forEach((t) => {
+  tasks.filter(pinned).forEach((t) => {
     if (t.deadline && t.deadline < t.pinDay) flags[t.id] = 'late';
     put(t.pinDay, t);
   });
 
-  open.filter((t) => !pinned(t)).forEach((t) => {
+  tasks.filter((t) => !pinned(t)).forEach((t) => {
     const start = t.notBefore && t.notBefore > today ? t.notBefore : today;
     const min = sizeMin(t);
 
     if (t.deadline && t.deadline < start) { // הדדליין כבר עבר – הכי מוקדם שאפשר
       flags[t.id] = 'late';
-      put(start, t);
+      let k = start;
+      for (let i = 0; i < HORIZON && !cap(k); i++) k = S.addDays(k, 1);
+      put(k, t);
       return;
     }
     const last = t.deadline || S.addDays(start, HORIZON);
 
     // היום הראשון שיש בו מספיק מקום
     for (let k = start; k <= last; k = S.addDays(k, 1)) {
-      const free = dayCapacity(k) - (load[k] || 0);
-      if (free >= min || (dayCapacity(k) > 0 && !load[k] && min > dayCapacity(k))) { put(k, t); return; }
+      const c = cap(k);
+      const free = c - (load[k] || 0);
+      if (c > 0 && (free >= min || (!load[k] && min > c))) { put(k, t); return; }
     }
 
     // אין מספיק מקום לפני הדדליין: היום הכי פנוי (יחסית) עד הדדליין
     let best = null;
     let bestRatio = Infinity;
     for (let k = start; k <= last; k = S.addDays(k, 1)) {
-      const cap = dayCapacity(k);
-      if (!cap) continue;
-      const ratio = ((load[k] || 0) + min) / cap;
+      const c = cap(k);
+      if (!c) continue;
+      const ratio = ((load[k] || 0) + min) / c;
       if (ratio < bestRatio) { bestRatio = ratio; best = k; }
     }
     if (t.deadline) flags[t.id] = 'tight';
     put(best || start, t);
   });
+}
 
+// מחזיר { days: {key: [task]}, load: {key: {study, reg}}, flags: {id: 'late'|'tight'} }
+export function plan() {
+  const open = S.getTasks().filter((t) => !t.done).sort((a, b) =>
+    (a.deadline || '9999').localeCompare(b.deadline || '9999') || a.created - b.created);
+
+  const days = {};
+  const flags = {};
+  const study = {};
+  const reg = {};
+  place(open.filter(isStudy), 'study', days, study, flags);
+  place(open.filter((t) => !isStudy(t)), 'reg', days, reg, flags);
+
+  const load = {};
+  Object.keys(days).forEach((k) => { load[k] = { study: study[k] || 0, reg: reg[k] || 0 }; });
+  // בתוך יום: קודם לימודים לפי דדליין, ואז השאר
+  Object.values(days).forEach((list) => list.sort((a, b) =>
+    (isStudy(b) - isStudy(a)) || (a.deadline || '9999').localeCompare(b.deadline || '9999') || a.created - b.created));
+
+  trackSlots(days);
   return { days, load, flags };
 }
+
+// "נדחה": זוכרים באיזה יום משימה הופיעה כמשימה של היום. אם היום עבר והיא לא בוצעה –
+// היא עוברת הלאה עם סימון כתום. (אם היא זזה ממחר עוד באותו יום – לא נחשב דחייה)
+function trackSlots(days) {
+  const today = S.todayKey();
+  const todayIds = new Set((days[today] || []).map((t) => t.id));
+  const patches = [];
+  Object.values(days).flat().forEach((t) => {
+    if (todayIds.has(t.id) && !t.slotDay) patches.push([t.id, today]);
+    else if (!todayIds.has(t.id) && t.slotDay === today) patches.push([t.id, null]);
+  });
+  S.setSlotDays(patches);
+}
+
+export const rolledFrom = (t) => (!t.done && t.slotDay && t.slotDay < S.todayKey() ? t.slotDay : null);
 
 export function doneOn(key) {
   return S.getTasks().filter((t) => t.done && t.doneOn === key);

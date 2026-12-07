@@ -149,6 +149,47 @@ export function removeTask(id) {
   save();
 }
 
+// ---- סמסטר (קורסים, שיעורים, מבחנים) ----
+// נטען מקובץ שמכינים מראש – כל נתוני הקורסים נשמרים רק במכשיר.
+export function getSemester() { return state.semester || null; }
+
+// ייבוא קובץ סמסטר. ייבוא חוזר (קובץ מתוקן) שומר מה שכבר סומן כבוצע.
+export function importSemester(json) {
+  const f = typeof json === 'string' ? JSON.parse(json) : json;
+  if (!f || f.type !== 'nitzotz-semester' || !Array.isArray(f.courses) || !Array.isArray(f.tasks)) {
+    throw new Error('קובץ סמסטר לא תקין');
+  }
+  const { tasks, type, ...semester } = f;
+  const old = new Map(getTasks().filter((t) => t.course).map((t) => [t.id, t]));
+  const base = Date.now();
+  const fresh = tasks.map((t, i) => {
+    const prev = old.get(t.id);
+    const keep = prev ? { done: prev.done, doneOn: prev.doneOn, slotDay: prev.slotDay, pinDay: prev.pinDay } : { done: false };
+    return { ...t, created: base + i, ...keep };
+  });
+  const ids = new Set(fresh.map((t) => t.id));
+  // משימות לימוד ישנות שבוצעו נשמרות להיסטוריה; פתוחות שלא בקובץ החדש – יורדות
+  const rest = getTasks().filter((t) => !t.course || (t.done && !ids.has(t.id)));
+  state.tasks = [...rest, ...fresh];
+  state.semester = semester;
+  save();
+  return { courses: f.courses.length, tasks: fresh.length };
+}
+
+export function removeSemester() {
+  state.tasks = getTasks().filter((t) => !t.course || t.done);
+  delete state.semester;
+  save();
+}
+
+// מסמנים באיזה יום משימה תוכננה – כדי לדעת אחר כך שהיא "נדחתה" (בלי לרנדר מחדש)
+export function setSlotDays(patches) {
+  if (!patches.length) return;
+  const map = new Map(patches);
+  state.tasks = getTasks().map((t) => (map.has(t.id) ? { ...t, slotDay: map.get(t.id) } : t));
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+}
+
 // ---- הגדרות ----
 export function getSetting(name, fallback) {
   return state.settings && name in state.settings ? state.settings[name] : fallback;

@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'ניצוץ';
 // מספר גרסה – מוצג בהגדרות. לעדכן יחד עם CACHE ב-sw.js
-export const APP_VERSION = 12;
+export const APP_VERSION = 13;
 
 export const SADHANA = [
   { id: 'om', name: 'אום' },
