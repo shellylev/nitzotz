@@ -370,3 +370,10 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 .event.exam { border: 1.5px solid var(--c, var(--pink)); font-weight: 600; }
 .task .btn-soft.tiny { white-space: normal; max-width: 70px; line-height: 1.2; text-align: center; }
 .rolled, .course-tag { white-space: nowrap; display: inline-block; }
+
+/* gratitude */
+.grat-item { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 6px;
+  border-radius: 14px; background: var(--gold-soft); }
+.grat-item span { flex: 1; line-height: 1.4; }
+.grat-form { margin-top: 8px; }
+.grat-form input { flex: 1; text-align: start; }

@@ -626,7 +626,25 @@ function renderToday() {
       </div>
     </section>`;
 
+  html += renderGratitude(key, d);
   return html;
+}
+
+// ---------- הכרת תודה ----------
+const GRATITUDE_HINTS = ['על מה את מודה היום?', 'עוד משהו קטן וטוב?', 'ועוד אחד – אפילו משהו פשוט'];
+
+function renderGratitude(key, d) {
+  const list = d.gratitude || [];
+  const hint = GRATITUDE_HINTS[Math.min(list.length, GRATITUDE_HINTS.length - 1)];
+  return `<section class="card" id="gratitude">
+    <h2>🙏 תודה על… ${list.length ? `<span class="count">${list.length}</span>` : ''}</h2>
+    ${list.map((g) => `<div class="grat-item"><span>💛 ${esc(g.text)}</span>
+      <button class="x" data-action="grat-del" data-arg="${g.id}" aria-label="מחיקה">×</button></div>`).join('')}
+    <form class="water-custom grat-form" data-form="gratitude">
+      <input type="text" id="grat-text" placeholder="${hint}" value="${esc(ui.drafts.grat || '')}" autocomplete="off" maxlength="200" />
+      <button class="btn-soft" type="submit">הוספה</button>
+    </form>
+  </section>`;
 }
 
 function cell(state, frac, label, color) {
@@ -806,6 +824,8 @@ function render() {
   if (mt) ui.drafts.meal = mt.value;
   const tt = document.getElementById('task-title');
   if (tt) ui.drafts.task = tt.value;
+  const gt = document.getElementById('grat-text');
+  if (gt) ui.drafts.grat = gt.value;
 
   const view = ui.view === 'today' ? renderToday() : ui.view === 'tasks' ? renderTasks() : renderWeek();
   root.innerHTML = `
@@ -923,6 +943,7 @@ function act(action, arg, ev) {
       const { id, at, ...copy } = m;
       S.addMeal(key, copy); positive = true; toast('נרשם שוב 🍽️'); break;
     }
+    case 'grat-del': S.removeGratitude(key, arg); break;
     case 'meal-del':
       if (!confirm('למחוק את הארוחה?')) return;
       S.removeMeal(key, arg); break;
@@ -1017,6 +1038,18 @@ document.addEventListener('submit', (ev) => {
       if (!name) return;
       setSad([...sad(), { id: `p${Date.now().toString(36)}`, name: name.slice(0, 60) }]);
       render(); toast('נוסף 🌸');
+      return;
+    }
+    if (form === 'gratitude') {
+      const input = document.getElementById('grat-text');
+      const text = input.value.trim();
+      if (!text) return;
+      S.addGratitude(ui.key, text.slice(0, 200));
+      input.value = ''; ui.drafts.grat = '';
+      render();
+      document.getElementById('grat-text')?.focus();
+      const r = document.querySelector('#gratitude h2').getBoundingClientRect();
+      sparkle(r.left + r.width / 2, r.top + r.height / 2);
       return;
     }
     if (form === 'meal-manual') {

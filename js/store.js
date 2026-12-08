@@ -118,6 +118,20 @@ export function removeMeal(key, id) {
   save();
 }
 
+// ---- הכרת תודה ----
+export function addGratitude(key, text) {
+  const d = ensureDay(key);
+  d.gratitude = [...(d.gratitude || []), { id: uid(), text }];
+  save();
+}
+
+export function removeGratitude(key, id) {
+  const d = state.days[key];
+  if (!d || !d.gratitude) return;
+  d.gratitude = d.gratitude.filter((g) => g.id !== id);
+  save();
+}
+
 // ארוחות אחרונות (שונות זו מזו) – כדי להוסיף שוב בלחיצה, בלי לשאול את Gemini
 export function recentMeals(limit) {
   const seen = new Set();
