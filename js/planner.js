@@ -71,14 +71,15 @@ export function lessonSeq(t) {
   return m ? Number(m[1]) * 2 + (m[2] === 'tut' ? 1 : 0) : null;
 }
 
-// מה חשוב יותר כשהדדליין זהה: הגשות, אחר כך השלמת שיעורים, לימוד למבחן, ובסוף משימות רגילות
-const KIND_RANK = { hw: 0, lab: 0, catchup: 1, exam: 2 };
-const kindRank = (t) => (t.course ? KIND_RANK[t.kind] ?? 1 : 3);
+// מה חשוב יותר כשהדדליין זהה: הגשות (דדליין "אמיתי"), אחר כך משימות רגילות,
+// ורק אז השלמת שיעורים ולימוד למבחן (שהדדליין שלהם הוא יעד שהמתכנן קבע)
+const KIND_RANK = { hw: 0, lab: 0, catchup: 2, exam: 3 };
+const kindRank = (t) => (t.course ? KIND_RANK[t.kind] ?? 2 : 1);
 
-// סדר העבודה בתוך יום: קודם הדחוף (הדדליין הקרוב; מה שכבר עבר נחשב "היום"),
-// ובאותו דדליין – הגשות לפני הרצאות. בתוך כל קורס, שיעורים נשארים ברצף.
-export function orderDay(list, key) {
-  const dl = (t) => (!t.deadline ? '9999' : t.deadline < key ? key : t.deadline);
+// סדר העבודה בתוך יום: קודם הדדליין הקרוב ביותר (מה שכבר עבר – ראשון),
+// ובאותו דדליין לפי סוג המשימה. בתוך כל קורס, שיעורים נשארים ברצף.
+export function orderDay(list) {
+  const dl = (t) => t.deadline || '9999';
   const sorted = [...list].sort((a, b) =>
     dl(a).localeCompare(dl(b)) || kindRank(a) - kindRank(b) || a.created - b.created);
   // אכיפת הרצף: המקומות של שיעורי כל קורס נשארים, אבל השיעורים עצמם מסודרים לפי המספר
@@ -162,7 +163,7 @@ export function plan() {
 
   const load = {};
   Object.keys(days).forEach((k) => { load[k] = { study: study[k] || 0, reg: reg[k] || 0 }; });
-  Object.keys(days).forEach((k) => { days[k] = orderDay(days[k], k); });
+  Object.keys(days).forEach((k) => { days[k] = orderDay(days[k]); });
 
   trackSlots(days);
   return { days, load, flags };
