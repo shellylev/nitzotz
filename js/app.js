@@ -208,7 +208,7 @@ function taskRow(t, flags, opts = {}) {
   const icon = KIND_ICON[t.kind] ? `${KIND_ICON[t.kind]} ` : '';
   return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${c ? `has-course c-${esc(c.color)}` : ''}">
     <button class="task-box" data-action="task-toggle" data-arg="${t.id}" aria-label="בוצע">${t.done ? '✓' : ''}</button>
-    <div class="task-main"><span>${icon}${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
+    <div class="task-main">${opts.first ? '<b class="first-up">👉 מתחילים כאן</b>' : ''}<span>${icon}${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
     ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-tomorrow" data-arg="${t.id}">להעביר למחר</button>` : ''}
     ${!t.done && opts.now ? `<button class="btn-soft tiny" data-action="task-today" data-arg="${t.id}">להעביר להיום</button>` : ''}
     ${opts.del ? `<button class="x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקה">×</button>` : ''}
@@ -338,7 +338,7 @@ function renderTasks() {
       <div class="plan-head"><b>${dayLabel(k)}${away ? ` · ${esc(away.name)}` : ''}</b>
         <small class="muted">${parts.join(' · ')}</small></div>
       ${P.eventsOn(k).filter(evMatch).map(evLine).join('')}
-      ${list.map((t) => taskRow(t, flags, { later: k === today, now: k !== today, del: true, noCourse: !!sel })).join('')}
+      ${list.map((t, i) => taskRow(t, flags, { later: k === today, now: k !== today, del: true, noCourse: !!sel, first: k === today && i === 0 })).join('')}
       ${k === today ? doneToday.map((t) => taskRow(t, flags, { del: true, noCourse: !!sel })).join('') : ''}
     </div>`;
   });
@@ -365,7 +365,7 @@ function renderTodayTasks() {
   return `<section class="card" id="tasks-today">
     <h2>📋 משימות להיום <span class="count">${done.length}/${open.length + done.length}</span></h2>
     ${evHtml}
-    ${open.map((t) => taskRow(t, flags, { later: true })).join('')}
+    ${open.map((t, i) => taskRow(t, flags, { later: true, first: i === 0 })).join('')}
     ${done.map((t) => taskRow(t, flags)).join('')}
     <div class="row"><button class="link-today" data-action="tab" data-arg="tasks">לכל המשימות ›</button></div>
   </section>`;

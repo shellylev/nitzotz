@@ -377,3 +377,4 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 .grat-item span { flex: 1; line-height: 1.4; }
 .grat-form { margin-top: 8px; }
 .grat-form input { flex: 1; text-align: start; }
+.first-up { font-size: 12px; color: var(--lav); margin-bottom: 2px; }

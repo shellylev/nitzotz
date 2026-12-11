@@ -63,11 +63,47 @@ export function dayCapacity(key, pool = 'reg') {
   return pool === 'study' ? studyCapacity(key) : regularCapacity(key);
 }
 
+// מקום של שיעור ברצף הקורס: הרצאה n לפני תרגול n, ותרגול n לפני הרצאה n+1
+export function lessonSeq(t) {
+  if (t.kind !== 'catchup') return null;
+  if (typeof t.seq === 'number') return t.seq;
+  const m = /-c(\d+)-(lec|tut)$/.exec(t.id || '');
+  return m ? Number(m[1]) * 2 + (m[2] === 'tut' ? 1 : 0) : null;
+}
+
+// מה חשוב יותר כשהדדליין זהה: הגשות, אחר כך השלמת שיעורים, לימוד למבחן, ובסוף משימות רגילות
+const KIND_RANK = { hw: 0, lab: 0, catchup: 1, exam: 2 };
+const kindRank = (t) => (t.course ? KIND_RANK[t.kind] ?? 1 : 3);
+
+// סדר העבודה בתוך יום: קודם הדחוף (הדדליין הקרוב; מה שכבר עבר נחשב "היום"),
+// ובאותו דדליין – הגשות לפני הרצאות. בתוך כל קורס, שיעורים נשארים ברצף.
+export function orderDay(list, key) {
+  const dl = (t) => (!t.deadline ? '9999' : t.deadline < key ? key : t.deadline);
+  const sorted = [...list].sort((a, b) =>
+    dl(a).localeCompare(dl(b)) || kindRank(a) - kindRank(b) || a.created - b.created);
+  // אכיפת הרצף: המקומות של שיעורי כל קורס נשארים, אבל השיעורים עצמם מסודרים לפי המספר
+  const byCourse = {};
+  sorted.forEach((t, i) => {
+    if (lessonSeq(t) === null) return;
+    (byCourse[t.course] = byCourse[t.course] || []).push(i);
+  });
+  Object.values(byCourse).forEach((slots) => {
+    const lessons = slots.map((i) => sorted[i]).sort((a, b) => lessonSeq(a) - lessonSeq(b));
+    slots.forEach((i, j) => { sorted[i] = lessons[j]; });
+  });
+  return sorted;
+}
+
 // מחלק קבוצת משימות לימים, לפי קופת זמן אחת
 function place(tasks, pool, days, load, flags) {
   const today = S.todayKey();
   const cap = (k) => dayCapacity(k, pool);
-  const put = (k, t) => { (days[k] = days[k] || []).push(t); load[k] = (load[k] || 0) + sizeMin(t); };
+  // שיעור לא ישובץ ליום מוקדם יותר מהשיעור שלפניו באותו קורס (תרגול 2 לא לפני הרצאה 2)
+  const chain = {};
+  const put = (k, t) => {
+    (days[k] = days[k] || []).push(t); load[k] = (load[k] || 0) + sizeMin(t);
+    if (lessonSeq(t) !== null && (!chain[t.course] || k > chain[t.course])) chain[t.course] = k;
+  };
 
   // משימות שהועברו ידנית ליום מסוים ("להעביר להיום/למחר") – נשארות בו, גם אם הוא מלא.
   // אם היום הזה עבר והמשימה לא בוצעה – היא חוזרת לשיבוץ האוטומטי.
@@ -78,7 +114,8 @@ function place(tasks, pool, days, load, flags) {
   });
 
   tasks.filter((t) => !pinned(t)).forEach((t) => {
-    const start = t.notBefore && t.notBefore > today ? t.notBefore : today;
+    let start = t.notBefore && t.notBefore > today ? t.notBefore : today;
+    if (lessonSeq(t) !== null && chain[t.course] > start) start = chain[t.course];
     const min = sizeMin(t);
 
     if (t.deadline && t.deadline < start) { // הדדליין כבר עבר – הכי מוקדם שאפשר
@@ -125,9 +162,7 @@ export function plan() {
 
   const load = {};
   Object.keys(days).forEach((k) => { load[k] = { study: study[k] || 0, reg: reg[k] || 0 }; });
-  // בתוך יום: קודם לימודים לפי דדליין, ואז השאר
-  Object.values(days).forEach((list) => list.sort((a, b) =>
-    (isStudy(b) - isStudy(a)) || (a.deadline || '9999').localeCompare(b.deadline || '9999') || a.created - b.created));
+  Object.keys(days).forEach((k) => { days[k] = orderDay(days[k], k); });
 
   trackSlots(days);
   return { days, load, flags };
