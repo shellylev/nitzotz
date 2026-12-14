@@ -159,6 +159,10 @@ export function updateTask(id, patch) {
 }
 
 export function removeTask(id) {
+  // משימת לימוד שנמחקה לא תחזור בייבוא חוזר של קובץ הסמסטר
+  if (getTasks().some((t) => t.id === id && t.course)) {
+    state.semesterRemoved = [...(state.semesterRemoved || []), id];
+  }
   state.tasks = getTasks().filter((t) => t.id !== id);
   save();
 }
@@ -176,7 +180,8 @@ export function importSemester(json) {
   const { tasks, type, ...semester } = f;
   const old = new Map(getTasks().filter((t) => t.course).map((t) => [t.id, t]));
   const base = Date.now();
-  const fresh = tasks.map((t, i) => {
+  const removed = new Set(state.semesterRemoved || []);
+  const fresh = tasks.filter((t) => !removed.has(t.id)).map((t, i) => {
     const prev = old.get(t.id);
     const keep = prev ? { done: prev.done, doneOn: prev.doneOn, slotDay: prev.slotDay, pinDay: prev.pinDay } : { done: false };
     return { ...t, created: base + i, ...keep };
@@ -193,6 +198,7 @@ export function importSemester(json) {
 export function removeSemester() {
   state.tasks = getTasks().filter((t) => !t.course || t.done);
   delete state.semester;
+  delete state.semesterRemoved;
   save();
 }
 

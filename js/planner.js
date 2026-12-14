@@ -76,12 +76,13 @@ export function lessonSeq(t) {
 const KIND_RANK = { hw: 0, lab: 0, catchup: 2, exam: 3 };
 const kindRank = (t) => (t.course ? KIND_RANK[t.kind] ?? 2 : 1);
 
-// סדר העבודה בתוך יום: קודם הדדליין הקרוב ביותר (מה שכבר עבר – ראשון),
-// ובאותו דדליין לפי סוג המשימה. בתוך כל קורס, שיעורים נשארים ברצף.
-export function orderDay(list) {
+// סדר העבודה בתוך יום: (0) הגשות שהדדליין שלהן היום, (1) מה שהדדליין שלו כבר עבר, (2) השאר.
+// בתוך כל קבוצה: הדדליין הקרוב, ואז סוג המשימה. בתוך כל קורס, שיעורים נשארים ברצף.
+export function orderDay(list, key) {
   const dl = (t) => t.deadline || '9999';
+  const tier = (t) => (dl(t) === key && kindRank(t) === 0 ? 0 : dl(t) < key ? 1 : 2);
   const sorted = [...list].sort((a, b) =>
-    dl(a).localeCompare(dl(b)) || kindRank(a) - kindRank(b) || a.created - b.created);
+    tier(a) - tier(b) || dl(a).localeCompare(dl(b)) || kindRank(a) - kindRank(b) || a.created - b.created);
   // אכיפת הרצף: המקומות של שיעורי כל קורס נשארים, אבל השיעורים עצמם מסודרים לפי המספר
   const byCourse = {};
   sorted.forEach((t, i) => {
@@ -163,7 +164,7 @@ export function plan() {
 
   const load = {};
   Object.keys(days).forEach((k) => { load[k] = { study: study[k] || 0, reg: reg[k] || 0 }; });
-  Object.keys(days).forEach((k) => { days[k] = orderDay(days[k]); });
+  Object.keys(days).forEach((k) => { days[k] = orderDay(days[k], k); });
 
   trackSlots(days);
   return { days, load, flags };

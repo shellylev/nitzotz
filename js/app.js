@@ -211,7 +211,7 @@ function taskRow(t, flags, opts = {}) {
     <div class="task-main">${opts.first ? '<b class="first-up">👉 מתחילים כאן</b>' : ''}<span>${icon}${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
     ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-tomorrow" data-arg="${t.id}">להעביר למחר</button>` : ''}
     ${!t.done && opts.now ? `<button class="btn-soft tiny" data-action="task-today" data-arg="${t.id}">להעביר להיום</button>` : ''}
-    ${opts.del ? `<button class="x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקה">×</button>` : ''}
+    ${opts.del ? `<button class="x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקת המשימה">🗑️</button>` : ''}
   </div>`;
 }
 
@@ -365,8 +365,8 @@ function renderTodayTasks() {
   return `<section class="card" id="tasks-today">
     <h2>📋 משימות להיום <span class="count">${done.length}/${open.length + done.length}</span></h2>
     ${evHtml}
-    ${open.map((t, i) => taskRow(t, flags, { later: true, first: i === 0 })).join('')}
-    ${done.map((t) => taskRow(t, flags)).join('')}
+    ${open.map((t, i) => taskRow(t, flags, { later: true, first: i === 0, del: true })).join('')}
+    ${done.map((t) => taskRow(t, flags, { del: true })).join('')}
     <div class="row"><button class="link-today" data-action="tab" data-arg="tasks">לכל המשימות ›</button></div>
   </section>`;
 }
@@ -972,8 +972,8 @@ function act(action, arg, ev) {
     case 'task-tomorrow': S.updateTask(arg, { pinDay: S.addDays(S.todayKey(), 1), notBefore: null, slotDay: null }); toast('הועבר למחר 🌿'); break;
     case 'task-today': S.updateTask(arg, { pinDay: S.todayKey(), notBefore: null }); toast('הועבר להיום ✨'); break;
     case 'task-del':
-      if (!confirm('למחוק את המשימה?')) return;
-      S.removeTask(arg); break;
+      if (!confirm(`למחוק את "${S.getTasks().find((x) => x.id === arg)?.title || 'המשימה'}"?`)) return;
+      S.removeTask(arg); toast('נמחקה'); break;
     case 'backup': doBackup(); return;
     case 'backup-snooze': S.setSetting('backupSnooze', S.todayKey()); break;
     case 'backup-every': S.setSetting('backupEveryDays', Number(arg)); break;
