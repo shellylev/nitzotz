@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'ניצוץ';
 // מספר גרסה – מוצג בהגדרות. לעדכן יחד עם CACHE ב-sw.js
-export const APP_VERSION = 17;
+export const APP_VERSION = 18;
 
 export const SADHANA = [
   { id: 'om', name: 'אום' },
@@ -19,7 +19,7 @@ export const SADHANA_WEEKLY_GOAL = 5;
 
 export const VITAMIN_SLOTS = [
   { id: 'morning', name: 'בוקר', icon: '🌅', fromHour: 0, items: [
-    { id: 'iron', name: 'ברזל' },
+    { id: 'iron', name: 'ברזל', everyOtherDay: true },
     { id: 'b12', name: 'B12' },
     { id: 'creatine', name: 'קריאטין' },
   ]},

@@ -4,6 +4,10 @@ import * as G from './gemini.js';
 import * as P from './planner.js';
 
 const ALL_VIT = VITAMIN_SLOTS.flatMap((s) => s.items);
+// תוסף של "יום כן, יום לא": אם נלקח אתמול – היום יום מנוחה ממנו (❄️), והוא לא נספר
+const isFrozen = (key, it) => !!it.everyOtherDay && !!S.getDay(S.addDays(key, -1))?.vitamins?.[it.id];
+const slotNeeded = (key, slot) => slot.items.filter((it) => !isFrozen(key, it));
+const vitNeeded = (key) => ALL_VIT.filter((it) => !isFrozen(key, it));
 // רשימת הסאדהנה: מה שנערך בהגדרות, ואם לא נערך – ברירת המחדל
 const sad = () => S.getSetting('sadhanaList', null) || SADHANA;
 const setSad = (list) => S.setSetting('sadhanaList', list);
@@ -206,12 +210,12 @@ function taskRow(t, flags, opts = {}) {
     meta.push(`<span class="rolled">נדחה מ${from}</span>`);
   }
   const icon = KIND_ICON[t.kind] ? `${KIND_ICON[t.kind]} ` : '';
-  return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${c ? `has-course c-${esc(c.color)}` : ''}">
+  return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${opts.del ? 'deletable' : ''} ${c ? `has-course c-${esc(c.color)}` : ''}">
+    ${opts.del ? `<button class="task-x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקת המשימה">×</button>` : ''}
     <button class="task-box" data-action="task-toggle" data-arg="${t.id}" aria-label="בוצע">${t.done ? '✓' : ''}</button>
     <div class="task-main">${opts.first ? '<b class="first-up">👉 מתחילים כאן</b>' : ''}<span>${icon}${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
     ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-tomorrow" data-arg="${t.id}">להעביר למחר</button>` : ''}
     ${!t.done && opts.now ? `<button class="btn-soft tiny" data-action="task-today" data-arg="${t.id}">להעביר להיום</button>` : ''}
-    ${opts.del ? `<button class="x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקת המשימה">🗑️</button>` : ''}
   </div>`;
 }
 
@@ -376,7 +380,8 @@ function dayStats(key) {
   if (!d) return null;
   return {
     sad: sad().filter((x) => d.sadhana[x.id]).length,
-    vit: ALL_VIT.filter((x) => d.vitamins[x.id]).length,
+    vit: vitNeeded(key).filter((x) => d.vitamins[x.id]).length,
+    vitNeed: vitNeeded(key).length,
     water: d.waterMl || 0,
   };
 }
@@ -446,7 +451,7 @@ function nextStep(key) {
 
   // רק הוויטמינים של הזמן הנוכחי – לא מציעים דברים שהזמן שלהם עבר
   const slot = VITAMIN_SLOTS[currentSlotIndex()];
-  const missing = slot.items.filter((it) => !d.vitamins[it.id]);
+  const missing = slotNeeded(key, slot).filter((it) => !d.vitamins[it.id]);
   if (missing.length) {
     return {
       what: `ויטמינים של ${slot.name} ${slot.icon}`,
@@ -586,17 +591,18 @@ function renderToday() {
   html += renderFood(key, d);
 
   // vitamins
-  const vitDone = ALL_VIT.filter((x) => d.vitamins[x.id]).length;
+  const vitDone = vitNeeded(key).filter((x) => d.vitamins[x.id]).length;
   const cur = currentSlotIndex();
-  html += `<section class="card" id="vitamins"><h2>💊 ויטמינים ותוספים <span class="count">${vitDone}/${ALL_VIT.length}</span></h2>`;
+  html += `<section class="card" id="vitamins"><h2>💊 ויטמינים ותוספים <span class="count">${vitDone}/${vitNeeded(key).length}</span></h2>`;
   VITAMIN_SLOTS.forEach((slot, i) => {
-    const allOn = slot.items.every((it) => d.vitamins[it.id]);
+    const allOn = slotNeeded(key, slot).every((it) => d.vitamins[it.id]);
     html += `<div class="slot ${isToday && i === cur ? 'now' : ''}">
       <div class="slot-head">${slot.icon} ${slot.name}
         ${allOn ? '' : `<button class="btn-soft" data-action="slot-all" data-arg="${slot.id}">הכל ✓</button>`}
       </div>
-      <div class="chips">${slot.items.map((it) =>
-        `<button class="chip ${d.vitamins[it.id] ? 'on' : ''}" data-action="vit" data-arg="${it.id}">${it.name}</button>`).join('')}
+      <div class="chips">${slot.items.map((it) => (isFrozen(key, it) && !d.vitamins[it.id]
+        ? `<button class="chip frozen" data-action="vit" data-arg="${it.id}" title="נלקח אתמול – היום יום מנוחה">❄️ ${it.name}</button>`
+        : `<button class="chip ${d.vitamins[it.id] ? 'on' : ''}" data-action="vit" data-arg="${it.id}">${it.name}</button>`)).join('')}
       </div></div>`;
   });
   html += '</section>';
@@ -685,7 +691,7 @@ function renderWeek() {
 
   html += `<section class="card"><h2>📅 מבט שבועי</h2><div class="grid">${head}
     ${row('🌸 סאדהנה', (s, k) => [S.isLight(k) ? Math.min(1, s.sad / LIGHT.sadhanaMin) : s.sad / sad().length, s.sad || ''], 'var(--lav)')}
-    ${row('💊 ויטמינים', (s) => [s.vit / ALL_VIT.length, s.vit || ''], 'var(--mint)')}
+    ${row('💊 ויטמינים', (s) => [s.vitNeed ? s.vit / s.vitNeed : 1, s.vit || ''], 'var(--mint)')}
     ${row('💧 מים', (s, k) => [s.water / waterGoal(k), s.water ? (s.water / 1000).toFixed(1) : ''], 'var(--sky)')}
     </div>
     <div class="legend">
@@ -714,7 +720,7 @@ function renderWeek() {
   const unlogged = keys.filter((k) => k <= today && !dayStats(k) && !S.isBreak(k)).length;
   const sadDays = logged.filter((s) => s.sad > 0).length;
   const avgWater = logged.length ? logged.reduce((a, s) => a + s.water, 0) / logged.length : 0;
-  const vitPct = logged.length ? logged.reduce((a, s) => a + s.vit, 0) / (logged.length * ALL_VIT.length) : 0;
+  const vitPct = logged.length ? logged.reduce((a, s) => a + s.vit, 0) / Math.max(1, logged.reduce((a, s) => a + s.vitNeed, 0)) : 0;
   html += `<section class="card"><h2>✨ סיכום השבוע</h2>
     <div class="stats">
       <div class="stat"><b>${sadDays}/${SADHANA_WEEKLY_GOAL}</b><small>ימי סאדהנה</small></div>
@@ -904,9 +910,9 @@ function act(action, arg, ev) {
     case 'vit': positive = S.toggleVitamin(key, arg); break;
     case 'slot-all': {
       const slot = VITAMIN_SLOTS.find((s) => s.id === arg);
-      S.setVitamins(key, slot.items.map((i) => i.id), true); positive = true; break;
+      S.setVitamins(key, slotNeeded(key, slot).map((i) => i.id), true); positive = true; break;
     }
-    case 'vit-all-day': S.setVitamins(key, ALL_VIT.map((i) => i.id), true); positive = true; break;
+    case 'vit-all-day': S.setVitamins(key, vitNeeded(key).map((i) => i.id), true); positive = true; break;
     case 'mark-logged': S.markDayLogged(key); toast('נרשם. מחר יום חדש 💜'); break;
     case 'water-add': S.addWater(key, WATER.cupMl); positive = true; break;
     case 'water-sub': S.undoWater(key, WATER.cupMl); break;
@@ -991,7 +997,7 @@ function act(action, arg, ev) {
     if (before.sad === 0 && after.sad === 1) {
       toast(S.isLight(key) ? 'הסאדהנה של היום הושלמה 🌸' : 'התחלת! כל תרגיל נחשב ✨');
     } else if (before.sad < sad().length && after.sad === sad().length) toast('כל הסאדהנה הושלמה! 🌸');
-    if (before.vit < ALL_VIT.length && after.vit === ALL_VIT.length) toast('כל הוויטמינים נלקחו 💊✨');
+    if (before.vit < after.vitNeed && after.vit === after.vitNeed) toast('כל הוויטמינים נלקחו 💊✨');
     const goal = waterGoal(key);
     if (before.water < goal && after.water >= goal) toast('הגעת ליעד המים! 💧🎉');
   }

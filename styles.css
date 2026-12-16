@@ -378,3 +378,13 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 .grat-form { margin-top: 8px; }
 .grat-form input { flex: 1; text-align: start; }
 .first-up { font-size: 12px; color: var(--lav); margin-bottom: 2px; }
+
+/* small delete × in the task's top-left corner */
+.task { position: relative; }
+.task.deletable { padding-inline-end: 22px; }
+.task-x { position: absolute; top: 4px; left: 2px; width: 18px; height: 18px; line-height: 18px;
+  font-size: 14px; color: var(--muted); opacity: 0.55; text-align: center; }
+.task-x:hover, .task-x:active { opacity: 1; }
+
+/* every-other-day supplement, rest day */
+.chip.frozen { background: var(--sky-soft); border-color: var(--sky); color: var(--muted); opacity: 0.85; }
