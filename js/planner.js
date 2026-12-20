@@ -2,11 +2,10 @@
 // התוכנית מחושבת מחדש בכל פתיחה – לכן משימה שלא בוצעה "עוברת" לבד ליום הבא.
 // שתי "קופות" זמן נפרדות: לימודים (משימות של קורס) ומשימות רגילות.
 import * as S from './store.js';
-import { TASK_SIZES, TASK_DAY_MINUTES, TASK_LIGHT_MINUTES } from './config.js';
+import { TASK_SIZES, TASK_DAY_MINUTES } from './config.js';
 
 const SPREAD_DAYS = 120; // כמה ימים קדימה מחפשים מקום פנוי
 const CALM_DAYS = 12; // בימים האלה לא חורגים מהזמן היומי בגלל מבחן רחוק
-const STUDY_LIGHT_MINUTES = 60; // ביום "שגרה שונה" – שעה לימודים לכל היותר
 
 export const sizeMin = (t) => t.min || (TASK_SIZES.find((s) => s.id === t.size) || TASK_SIZES[1]).min;
 export const isStudy = (t) => !!t.course;
@@ -43,7 +42,7 @@ function studyCapacity(key) {
   const p = (sem.budget || []).find((b) => inRange(key, b));
   if (!p) return 0;
   const cap = evs.some((e) => e.kind === 'lesson' || e.kind === 'lab') ? p.lesson : p.free;
-  if (key === S.todayKey() && S.isLight(key)) return Math.min(cap, STUDY_LIGHT_MINUTES);
+  if (key === S.todayKey() && S.isLight(key)) return 0; // יום קליל – רק מה שדחוף (ראו place)
   return cap;
 }
 
@@ -56,7 +55,7 @@ function regularCapacity(key) {
     const r = sem.regular && inRange(key, sem.regular) ? sem.regular : null;
     if (r) cap = Math.min(cap, r.min);
   }
-  if (key === S.todayKey() && S.isLight(key)) return Math.min(cap, TASK_LIGHT_MINUTES);
+  if (key === S.todayKey() && S.isLight(key)) return 0;
   return cap;
 }
 
@@ -120,7 +119,13 @@ function place(tasks, pool, days, load, flags) {
 
   // משימות שהועברו ידנית ליום מסוים ("להעביר להיום/למחר") – נשארות בו, גם אם הוא מלא.
   // אם היום הזה עבר והמשימה לא בוצעה – היא חוזרת לשיבוץ האוטומטי.
-  const pinned = (t) => t.pinDay && t.pinDay >= today;
+  // ביום קליל נשאר רק הדחוף (דדליין אמיתי היום או מחר), ומה שהועבר להיום בכוונה אחרי שהיום הפך לקליל.
+  const light = S.isLight(today);
+  const tomorrow = S.addDays(today, 1);
+  const urgent = (t) => light && isHard(t) && t.deadline >= today && t.deadline <= tomorrow
+    && !(t.notBefore > today);
+  const pinned = (t) => t.pinDay && t.pinDay >= today && (!light || t.pinDay > today || t.pinnedOn === today);
+  tasks.filter((t) => !pinned(t) && urgent(t)).forEach((t) => put(today, t));
   tasks.filter(pinned).forEach((t) => {
     if (t.deadline && t.deadline < t.pinDay) flags[t.id] = 'late';
     put(t.pinDay, t);
@@ -130,7 +135,7 @@ function place(tasks, pool, days, load, flags) {
   // אחריהם הגשות ומשימות שהתאריך שלהן עבר, ובסוף שיעורים ולימוד. מה שהצטבר נפרש על הימים
   // הקרובים לפי הזמן הפנוי, ולא נערם על היום.
   const phase = (t) => (!isHard(t) ? 2 : t.deadline < today ? 1 : 0);
-  const queue = tasks.filter((t) => !pinned(t));
+  const queue = tasks.filter((t) => !pinned(t) && !urgent(t));
   [0, 1, 2].forEach((ph) => queue.filter((t) => phase(t) === ph).forEach((t) => {
     let start = t.notBefore && t.notBefore > today ? t.notBefore : today;
     const hold = heldUntil(t);
@@ -144,8 +149,14 @@ function place(tasks, pool, days, load, flags) {
     const strict = t.deadline && t.deadline >= start && (isHard(t) || t.kind === 'exam');
     const last = strict ? t.deadline : S.addDays(start, SPREAD_DAYS);
 
+    // משימות של קטגוריה (כמו קורות חיים) בלי דדליין: לכל היותר אחת ביום, כדי לא להציף
+    const sameCat = (x) => x.cat === t.cat && !x.deadline;
+    const catFull = (k) => t.cat && !t.deadline
+      && ((days[k] || []).some(sameCat) || (k === today && doneOn(today).some(sameCat)));
+
     // היום הראשון שיש בו מספיק מקום
     for (let k = start; k <= last; k = S.addDays(k, 1)) {
+      if (catFull(k)) continue;
       const c = cap(k);
       const free = c - (load[k] || 0);
       if (c > 0 && (free >= min || (!load[k] && min > c))) { put(k, t); return; }

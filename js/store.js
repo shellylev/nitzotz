@@ -48,6 +48,8 @@ export function setBreaks(keys) {
 
 // ---- מצב "שגרה שונה" ----
 export function setLightMode(on) {
+  // מה שהועבר להיום לפני שהיום הפך לקליל – משתחרר וזז עם השאר
+  if (on) state.tasks = getTasks().map((t) => (t.pinnedOn ? { ...t, pinnedOn: null } : t));
   state.settings = { ...(state.settings || {}), lightMode: on };
   const t = todayKey();
   if (state.days[t]) state.days[t].light = on;

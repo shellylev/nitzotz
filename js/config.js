@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'ניצוץ';
 // מספר גרסה – מוצג בהגדרות. לעדכן יחד עם CACHE ב-sw.js
-export const APP_VERSION = 21;
+export const APP_VERSION = 22;
 
 export const SADHANA = [
   { id: 'om', name: 'אום' },
@@ -50,8 +50,6 @@ export const TASK_SIZES = [
 ];
 // כמה דקות של משימות בכל יום (ראשון..שבת). שבת פנויה.
 export const TASK_DAY_MINUTES = [120, 120, 120, 120, 120, 60, 0];
-// ביום "שגרה שונה" – מקסימום חצי שעה של משימות
-export const TASK_LIGHT_MINUTES = 30;
 
 export const WATER = {
   goalMl: 1500,

@@ -399,3 +399,12 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 .hold, .hold-pick { margin-top: 12px; font-size: 14px; }
 .hold { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hold-pick summary { cursor: pointer; color: var(--muted); }
+
+/* task categories, notes, pasting a list */
+:root { --teal: #86cfd1; --teal-soft: #e0f6f6; }
+@media (prefers-color-scheme: dark) { :root { --teal-soft: #22464a; } }
+.c-cat { --c: var(--teal); --c-soft: var(--teal-soft); }
+.task-main .task-note { font-size: 13px; opacity: 0.85; margin: 2px 0; }
+.seg[hidden] { display: none; }
+.bulk textarea { width: 100%; padding: 12px 14px; border-radius: 16px; font: inherit; font-size: 16px;
+  border: 1.5px solid var(--card-border); background: var(--card); color: var(--text); resize: vertical; }
