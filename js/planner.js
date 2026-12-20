@@ -4,7 +4,8 @@
 import * as S from './store.js';
 import { TASK_SIZES, TASK_DAY_MINUTES, TASK_LIGHT_MINUTES } from './config.js';
 
-const HORIZON = 60; // כמה ימים קדימה מחפשים מקום למשימה בלי דדליין
+const SPREAD_DAYS = 120; // כמה ימים קדימה מחפשים מקום פנוי
+const CALM_DAYS = 12; // בימים האלה לא חורגים מהזמן היומי בגלל מבחן רחוק
 const STUDY_LIGHT_MINUTES = 60; // ביום "שגרה שונה" – שעה לימודים לכל היותר
 
 export const sizeMin = (t) => t.min || (TASK_SIZES.find((s) => s.id === t.size) || TASK_SIZES[1]).min;
@@ -96,6 +97,9 @@ export function orderDay(list, key) {
   return sorted;
 }
 
+// דדליין "אמיתי": הגשה, או משימה רגילה עם תאריך. (לשיעורים ולקריאה התאריך הוא רק יעד)
+export const isHard = (t) => !!t.deadline && (!t.course || t.kind === 'hw' || t.kind === 'lab');
+
 // מחלק קבוצת משימות לימים, לפי קופת זמן אחת
 function place(tasks, pool, days, load, flags) {
   const today = S.todayKey();
@@ -115,19 +119,21 @@ function place(tasks, pool, days, load, flags) {
     put(t.pinDay, t);
   });
 
-  tasks.filter((t) => !pinned(t)).forEach((t) => {
+  // סדר השיבוץ: קודם דדליינים אמיתיים שעוד לפנינו (הגשות, משימות עם תאריך) – הם שומרים את המקום שלהם.
+  // אחריהם הגשות ומשימות שהתאריך שלהן עבר, ובסוף שיעורים ולימוד. מה שהצטבר נפרש על הימים
+  // הקרובים לפי הזמן הפנוי, ולא נערם על היום.
+  const phase = (t) => (!isHard(t) ? 2 : t.deadline < today ? 1 : 0);
+  const queue = tasks.filter((t) => !pinned(t));
+  [0, 1, 2].forEach((ph) => queue.filter((t) => phase(t) === ph).forEach((t) => {
     let start = t.notBefore && t.notBefore > today ? t.notBefore : today;
     if (lessonSeq(t) !== null && chain[t.course] > start) start = chain[t.course];
     const min = sizeMin(t);
+    const overdue = !!t.deadline && t.deadline < today;
+    if (overdue && isHard(t)) flags[t.id] = 'late';
 
-    if (t.deadline && t.deadline < start) { // הדדליין כבר עבר – הכי מוקדם שאפשר
-      flags[t.id] = 'late';
-      let k = start;
-      for (let i = 0; i < HORIZON && !cap(k); i++) k = S.addDays(k, 1);
-      put(k, t);
-      return;
-    }
-    const last = t.deadline || S.addDays(start, HORIZON);
+    // ליעד "רך" (שיעור, קריאה) ולמה שכבר עבר אין גבול; הגשה ולימוד למבחן חייבים להיכנס לפני התאריך
+    const strict = t.deadline && t.deadline >= start && (isHard(t) || t.kind === 'exam');
+    const last = strict ? t.deadline : S.addDays(start, SPREAD_DAYS);
 
     // היום הראשון שיש בו מספיק מקום
     for (let k = start; k <= last; k = S.addDays(k, 1)) {
@@ -136,18 +142,21 @@ function place(tasks, pool, days, load, flags) {
       if (c > 0 && (free >= min || (!load[k] && min > c))) { put(k, t); return; }
     }
 
-    // אין מספיק מקום לפני הדדליין: היום הכי פנוי (יחסית) עד הדדליין
+    // אין מספיק מקום לפני הדדליין: היום הכי פנוי (יחסית) עד הדדליין.
+    // לימוד למבחן רחוק לא מעמיס על הימים הקרובים, שבהם סוגרים את מה שהצטבר
+    const calm = S.addDays(today, CALM_DAYS);
+    const from = strict && t.kind === 'exam' && calm > start && calm < last ? calm : start;
     let best = null;
     let bestRatio = Infinity;
-    for (let k = start; k <= last; k = S.addDays(k, 1)) {
+    for (let k = from; k <= last; k = S.addDays(k, 1)) {
       const c = cap(k);
       if (!c) continue;
       const ratio = ((load[k] || 0) + min) / c;
       if (ratio < bestRatio) { bestRatio = ratio; best = k; }
     }
-    if (t.deadline) flags[t.id] = 'tight';
+    if (strict) flags[t.id] = 'tight';
     put(best || start, t);
-  });
+  }));
 }
 
 // מחזיר { days: {key: [task]}, load: {key: {study, reg}}, flags: {id: 'late'|'tight'} }
@@ -159,11 +168,14 @@ export function plan() {
   const flags = {};
   const study = {};
   const reg = {};
+  // מה שכבר בוצע היום תופס מהזמן של היום – אחרת כל סימון היה מושך עוד משימה ממחר
+  const today = S.todayKey();
+  doneOn(today).forEach((t) => { const p = isStudy(t) ? study : reg; p[today] = (p[today] || 0) + sizeMin(t); });
   place(open.filter(isStudy), 'study', days, study, flags);
   place(open.filter((t) => !isStudy(t)), 'reg', days, reg, flags);
 
   const load = {};
-  Object.keys(days).forEach((k) => { load[k] = { study: study[k] || 0, reg: reg[k] || 0 }; });
+  new Set([...Object.keys(days), today]).forEach((k) => { load[k] = { study: study[k] || 0, reg: reg[k] || 0 }; });
   Object.keys(days).forEach((k) => { days[k] = orderDay(days[k], k); });
 
   trackSlots(days);

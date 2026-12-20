@@ -294,7 +294,9 @@ function taskRow(t, flags, opts = {}) {
   if (opts.day) meta.push(`<b>${dayLabel(opts.day)}</b>`);
   if (c && !opts.noCourse) meta.push(`<span class="course-tag c-${esc(c.color)}">${esc(c.short || c.name)}</span>`);
   meta.push(t.min ? fmtMin(t.min) : size.name);
-  if (t.deadline) meta.push(`עד ${dayLabel(t.deadline)}`);
+  // שיעור או קריאה שהיעד שלהם עבר: בלי תאריך ישן ובלי אזעקה, רק הסימון הכתום
+  const softPast = t.deadline && t.deadline < S.todayKey() && !P.isHard(t) && !t.done;
+  if (t.deadline && !softPast) meta.push(`עד ${dayLabel(t.deadline)}`);
   const flag = flags && flags[t.id];
   if (flag === 'late') meta.push('⏰ הדדליין עבר');
   if (flag === 'tight') meta.push('🔥 צפוף');
@@ -302,7 +304,7 @@ function taskRow(t, flags, opts = {}) {
   if (rolled) {
     const from = rolled === S.addDays(S.todayKey(), -1) ? 'אתמול' : dayLabel(rolled);
     meta.push(`<span class="rolled">נדחה מ${from}</span>`);
-  }
+  } else if (softPast) meta.push('<span class="rolled">נדחה</span>');
   const icon = KIND_ICON[t.kind] ? `${KIND_ICON[t.kind]} ` : '';
   return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${opts.del ? 'deletable' : ''} ${c ? `has-course c-${esc(c.color)}` : ''}">
     ${opts.del ? `<button class="task-x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקת המשימה">×</button>` : ''}
