@@ -148,8 +148,27 @@ export function recentMeals(limit) {
 // ---- משימות ----
 export function getTasks() { return state.tasks || []; }
 
-export function addTask(task) {
-  state.tasks = [...getTasks(), { id: uid(), created: Date.now(), done: false, ...task }];
+export function addTask(task) { return addTasks([task])[0]; }
+
+// הוספת כמה משימות יחד (חלקים של אותה מטלה). מחזיר את המזהים
+export function addTasks(list) {
+  const now = Date.now();
+  const fresh = list.map((t, i) => ({ id: uid() + i, created: now + i, done: false, ...t }));
+  state.tasks = [...getTasks(), ...fresh];
+  save();
+  return fresh.map((t) => t.id);
+}
+
+// עריכה ידנית. במשימה מקובץ הסמסטר זוכרים את העריכה, כדי שייבוא חוזר לא ידרוס אותה
+export function editTasks(patches) {
+  const map = new Map(patches);
+  state.tasks = getTasks().map((t) => {
+    const p = map.get(t.id);
+    if (!p) return t;
+    const next = { ...t, ...p, slotDay: null };
+    if (t.course && !t.own) next.edited = { ...(t.edited || {}), ...p };
+    return next;
+  });
   save();
 }
 
@@ -183,12 +202,13 @@ export function importSemester(json) {
   const removed = new Set(state.semesterRemoved || []);
   const fresh = tasks.filter((t) => !removed.has(t.id)).map((t, i) => {
     const prev = old.get(t.id);
-    const keep = prev ? { done: prev.done, doneOn: prev.doneOn, slotDay: prev.slotDay, pinDay: prev.pinDay } : { done: false };
+    const keep = prev ? { done: prev.done, doneOn: prev.doneOn, slotDay: prev.slotDay, pinDay: prev.pinDay,
+      ...(prev.edited ? { ...prev.edited, edited: prev.edited } : {}) } : { done: false };
     return { ...t, created: base + i, ...keep };
   });
   const ids = new Set(fresh.map((t) => t.id));
-  // משימות לימוד ישנות שבוצעו נשמרות להיסטוריה; פתוחות שלא בקובץ החדש – יורדות
-  const rest = getTasks().filter((t) => !t.course || (t.done && !ids.has(t.id)));
+  // משימות לימוד ישנות שבוצעו, ומשימות שנוספו ידנית (own), נשמרות; פתוחות שלא בקובץ החדש – יורדות
+  const rest = getTasks().filter((t) => !t.course || ((t.done || t.own) && !ids.has(t.id)));
   state.tasks = [...rest, ...fresh];
   state.semester = semester;
   save();

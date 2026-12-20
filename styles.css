@@ -388,3 +388,9 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 
 /* every-other-day supplement, rest day */
 .chip.frozen { background: var(--sky-soft); border-color: var(--sky); color: var(--muted); opacity: 0.85; }
+
+/* task editing, free duration */
+.task-main[role=button] { cursor: pointer; }
+.min-chip { width: 84px; font: inherit; font-size: 16px; color: var(--text); padding: 7px 10px; text-align: center; }
+.edit-all { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 14px; }
+.edit-all input { width: 20px; height: 20px; accent-color: var(--lav); }

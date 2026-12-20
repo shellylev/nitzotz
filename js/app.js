@@ -21,12 +21,16 @@ const ui = {
   settings: false,
   waterMore: false,
   welcome: null, // רשימת הימים שלא הוזנו, כשמוצג מסך "ברוכה השבה"
-  drafts: { meal: '', task: '' }, // טקסט שהוקלד ועוד לא נשלח – נשמר גם כשהמסך מתרענן
+  drafts: { meal: '', task: '', min: '' }, // טקסט שהוקלד ועוד לא נשלח – נשמר גם כשהמסך מתרענן
   mealLoading: false,
   mealError: null,
   mealDraft: null, // הערכה שחזרה מ-Gemini ומחכה לאישור
   taskDeadline: null,
   taskSize: 'm',
+  taskCourse: null, // קורס למשימה חדשה (null = משימה רגילה)
+  taskKind: 'hw',
+  taskMin: 60,
+  edit: null, // משימה פתוחה לעריכה: { id, title, deadline, size, min, all }
   taskMode: 'days', // ימים / שבועות
   course: null, // סינון לפי קורס
   dayLimit: 14, // כמה ימים קדימה מוצגים בתצוגת ימים
@@ -191,7 +195,97 @@ function renderFood(key, d) {
 const courses = () => S.getSemester()?.courses || [];
 const courseOf = (id) => courses().find((c) => c.id === id) || null;
 const fmtMin = (m) => (m < 60 ? `${m} דק׳` : `${r1(m / 60)} ש׳`);
-const KIND_ICON = { catchup: '🎧', hw: '✍️', lab: '🧪', exam: '📚' };
+const KIND_ICON = { catchup: '🎧', hw: '✍️', lab: '🧪', exam: '📚', read: '📖' };
+const NEW_KINDS = [['hw', '✍️ הגשה'], ['read', '📖 קריאה / השלמה'], ['exam', '📚 לימוד למבחן']];
+const MIN_CHIPS = [[30, 'חצי שעה'], [60, 'שעה'], [120, 'שעתיים'], [240, '4 שעות']];
+const EDIT_MIN_CHIPS = [[30, 'חצי שעה'], [60, 'שעה'], [90, 'שעה וחצי'], [120, 'שעתיים']];
+
+// מטלה ארוכה מתפצלת לחלקים שווים בערך, עד שעה וחצי כל אחד
+function splitMinutes(total) {
+  const n = Math.ceil(total / 90);
+  const base = Math.ceil(total / n / 15) * 15;
+  const parts = [];
+  for (let left = total; left > 0; left -= base) parts.push(Math.min(base, left));
+  return parts;
+}
+
+// חלקים של אותה מטלה: "תרגיל 4 (1/3)". מחזיר { base, part }
+function partOf(t) {
+  const m = /^(.*) (\(\d+\/\d+\))$/.exec(t.title);
+  return m ? { base: m[1], part: m[2] } : { base: t.title, part: '' };
+}
+function siblings(t) {
+  const { base, part } = partOf(t);
+  if (!part) return [t];
+  return S.getTasks().filter((x) => !x.done && x.course === t.course && x.group === t.group
+    && partOf(x).part && partOf(x).base === base);
+}
+
+const minChips = (list, val, draft, action, inputId) => `<div class="chips">${list.map(([m, l]) =>
+  `<button type="button" class="chip ${!draft && val === m ? 'on' : ''}" data-action="${action}" data-arg="${m}">${l}</button>`).join('')}
+  <input type="number" inputmode="numeric" min="5" max="1200" id="${inputId}" class="chip min-chip" placeholder="דקות" value="${esc(draft)}" aria-label="משך אחר, בדקות" /></div>`;
+
+function renderTaskEdit() {
+  const e = ui.edit;
+  const t = S.getTasks().find((x) => x.id === e.id);
+  if (!t) return '';
+  const n = siblings(t).length;
+  return `<div class="overlay" data-action="edit-close"><section class="card sheet" data-stop>
+    <h2>✏️ עריכת משימה</h2>
+    <form class="task-form" data-form="task-edit" novalidate>
+      <input id="edit-title" type="text" value="${esc(e.title)}" autocomplete="off" maxlength="120" aria-label="שם המשימה" />
+      <p class="muted" style="margin:12px 0 4px">דדליין</p>
+      <div class="chips"><input type="date" id="edit-date" class="chip date-chip" value="${e.deadline || ''}" aria-label="דדליין" />
+        <button type="button" class="chip ${e.deadline ? '' : 'on'}" data-action="edit-nodate">בלי</button></div>
+      <p class="muted" style="margin:12px 0 4px">משך${n > 1 ? ' החלק הזה' : ''}</p>
+      ${t.min ? minChips(EDIT_MIN_CHIPS, e.min, e.minDraft, 'edit-min', 'edit-min')
+        : `<div class="chips">${TASK_SIZES.map((s) => `<button type="button" class="chip ${e.size === s.id ? 'on' : ''}"
+          data-action="edit-size" data-arg="${s.id}">${s.name} <small>${s.hint}</small></button>`).join('')}</div>`}
+      ${n > 1 ? `<label class="edit-all"><input type="checkbox" id="edit-all" ${e.all ? 'checked' : ''} />
+        השם והדדליין – לכל ${n} החלקים שנשארו</label>` : ''}
+      <div class="row"><button class="btn-main" type="submit">שמירה</button>
+        <button class="btn-soft" type="button" data-action="edit-close">ביטול</button></div>
+    </form></section></div>`;
+}
+
+// שומר מה שהוקלד בחלון העריכה לפני שהמסך מתרענן
+function readEdit() {
+  const el = (id) => document.getElementById(id);
+  if (!ui.edit || !el('edit-title')) return;
+  ui.edit.title = el('edit-title').value;
+  ui.edit.deadline = el('edit-date').value || null;
+  if (el('edit-min')) ui.edit.minDraft = el('edit-min').value;
+  if (el('edit-all')) ui.edit.all = el('edit-all').checked;
+}
+
+const validMin = (v) => { const m = Math.round(Number(v)); return m >= 5 && m <= 1200 ? m : null; };
+
+function saveEdit() {
+  readEdit();
+  const e = ui.edit;
+  const t = S.getTasks().find((x) => x.id === e.id);
+  if (!t) { ui.edit = null; render(); return; }
+  let title = e.title.trim();
+  if (!title) { toast('צריך שם למשימה'); return; }
+  const min = e.minDraft ? validMin(e.minDraft) : e.min;
+  if (t.min && !min) { toast('משך לא תקין'); return; }
+  const moved = e.deadline !== (t.deadline || null);
+  if (moved) title = title.replace(/ ?\(תאריך משוער\)/, ''); // עכשיו התאריך ידוע
+  const targets = e.all ? siblings(t) : [t];
+  S.editTasks(targets.map((x) => {
+    const { part } = partOf(x);
+    const patch = { title: part ? `${title} ${part}` : title };
+    if (moved) {
+      patch.deadline = e.deadline;
+      if (x.notBefore && e.deadline && x.notBefore > e.deadline) patch.notBefore = null;
+    }
+    if (x.id === t.id) Object.assign(patch, t.min ? { min } : { size: e.size });
+    return [x.id, patch];
+  }));
+  ui.edit = null;
+  render();
+  toast('נשמר ✨');
+}
 
 function taskRow(t, flags, opts = {}) {
   const size = TASK_SIZES.find((s) => s.id === t.size) || TASK_SIZES[1];
@@ -213,7 +307,7 @@ function taskRow(t, flags, opts = {}) {
   return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${opts.del ? 'deletable' : ''} ${c ? `has-course c-${esc(c.color)}` : ''}">
     ${opts.del ? `<button class="task-x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקת המשימה">×</button>` : ''}
     <button class="task-box" data-action="task-toggle" data-arg="${t.id}" aria-label="בוצע">${t.done ? '✓' : ''}</button>
-    <div class="task-main">${opts.first ? '<b class="first-up">👉 מתחילים כאן</b>' : ''}<span>${icon}${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
+    <div class="task-main" ${t.done ? '' : `role="button" data-action="task-edit" data-arg="${t.id}"`}>${opts.first ? '<b class="first-up">👉 מתחילים כאן</b>' : ''}<span>${icon}${esc(t.title)}</span><small class="muted">${meta.join(' · ')}</small></div>
     ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-tomorrow" data-arg="${t.id}">להעביר למחר</button>` : ''}
     ${!t.done && opts.now ? `<button class="btn-soft tiny" data-action="task-today" data-arg="${t.id}">להעביר להיום</button>` : ''}
   </div>`;
@@ -235,18 +329,28 @@ function renderTasks() {
   let html = `<div class="datebar"><div></div><div class="title"><b>משימות</b>
       <small>זורקים משימה – והיא מקבלת יום לבד</small></div><div></div></div>`;
 
+  const newCourse = ui.taskCourse ? courseOf(ui.taskCourse) : null;
   html += `<section class="card"><h2>➕ משימה חדשה</h2>
     <form class="task-form" data-form="task" novalidate>
       <input id="task-title" type="text" placeholder="מה צריך לעשות?" value="${esc(ui.drafts.task)}" autocomplete="off" />
+      ${courses().length ? `<p class="muted" style="margin:10px 0 4px">קורס</p>
+      <div class="chips scroll"><button type="button" class="chip ${newCourse ? '' : 'on'}" data-action="new-course" data-arg="">ללא</button>
+        ${courses().map((c) => `<button type="button" class="chip course-chip c-${esc(c.color)} ${newCourse === c ? 'on' : ''}"
+          data-action="new-course" data-arg="${esc(c.id)}">${esc(c.short || c.name)}</button>`).join('')}</div>` : ''}
+      ${newCourse ? `<p class="muted" style="margin:10px 0 4px">סוג</p>
+      <div class="chips">${NEW_KINDS.map(([k, l]) =>
+        `<button type="button" class="chip ${ui.taskKind === k ? 'on' : ''}" data-action="new-kind" data-arg="${k}">${l}</button>`).join('')}</div>` : ''}
       <p class="muted" style="margin:10px 0 4px">דדליין${ui.taskDeadline ? `: <b>${dayLabel(ui.taskDeadline)}</b>` : ''}</p>
       <div class="chips">${deadlineChips().map(([k, l]) =>
         `<button type="button" class="chip ${ui.taskDeadline === k ? 'on' : ''}" data-action="task-deadline" data-arg="${k || ''}">${l}</button>`).join('')}
         <input type="date" id="task-date" class="chip date-chip" min="${today}" value="${ui.taskDeadline || ''}" aria-label="תאריך אחר" />
       </div>
       <p class="muted" style="margin:10px 0 4px">כמה זמן זה ייקח?</p>
-      <div class="chips">${TASK_SIZES.map((s) =>
+      ${newCourse ? `${minChips(MIN_CHIPS, ui.taskMin, ui.drafts.min, 'new-min', 'new-min')}
+        <p class="muted" style="margin:6px 0 0;font-size:12px">מעל שעה וחצי – מתפצלת לבד לחלקים</p>`
+        : `<div class="chips">${TASK_SIZES.map((s) =>
         `<button type="button" class="chip ${ui.taskSize === s.id ? 'on' : ''}" data-action="task-size" data-arg="${s.id}">${s.name} <small>${s.hint}</small></button>`).join('')}
-      </div>
+      </div>`}
       <div class="row" style="margin-top:12px"><button class="btn-main" type="submit">הוספה ✨</button></div>
     </form></section>`;
 
@@ -830,6 +934,9 @@ function render() {
   if (mt) ui.drafts.meal = mt.value;
   const tt = document.getElementById('task-title');
   if (tt) ui.drafts.task = tt.value;
+  const nm = document.getElementById('new-min');
+  if (nm) ui.drafts.min = nm.value;
+  readEdit();
   const gt = document.getElementById('grat-text');
   if (gt) ui.drafts.grat = gt.value;
 
@@ -848,6 +955,7 @@ function render() {
       <button class="tab ${ui.view === 'week' ? 'on' : ''}" data-action="tab" data-arg="week"><b>📅</b>השבוע</button>
     </nav>
     ${ui.settings ? renderSettings() : ''}
+    ${ui.edit ? renderTaskEdit() : ''}
     ${ui.welcome ? renderWelcome() : ''}`;
 }
 
@@ -970,7 +1078,21 @@ function act(action, arg, ev) {
       break;
     }
     case 'task-mode': ui.taskMode = arg; break;
-    case 'task-course': ui.course = arg || null; ui.dayLimit = 14; break;
+    case 'task-course': ui.course = arg || null; ui.taskCourse = ui.course; ui.dayLimit = 14; break;
+    case 'new-course': ui.taskCourse = arg || null; break;
+    case 'new-kind': ui.taskKind = arg; break;
+    case 'new-min': ui.taskMin = Number(arg); document.getElementById('new-min').value = ''; break;
+    case 'task-edit': {
+      const t = S.getTasks().find((x) => x.id === arg);
+      if (!t) return;
+      ui.edit = { id: t.id, title: partOf(t).base, deadline: t.deadline || null, size: t.size || 'm', min: t.min, minDraft: '', all: true };
+      if (t.min && !EDIT_MIN_CHIPS.some(([m]) => m === t.min)) ui.edit.minDraft = String(t.min);
+      break;
+    }
+    case 'edit-close': ui.edit = null; break;
+    case 'edit-nodate': document.getElementById('edit-date').value = ''; break;
+    case 'edit-size': ui.edit.size = arg; break;
+    case 'edit-min': ui.edit.min = Number(arg); document.getElementById('edit-min').value = ''; break;
     case 'task-more': ui.dayLimit += 14; break;
     case 'semester-remove':
       if (!confirm('להסיר את הסמסטר? משימות לימוד שלא בוצעו יימחקו (מה שבוצע נשאר).')) return;
@@ -1007,7 +1129,7 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest('[data-stop]') && !ev.target.closest('[data-action]')) return;
   const el = ev.target.closest('[data-action]');
   if (!el || el.disabled) return;
-  if (el.dataset.action === 'close-settings' && el.classList.contains('overlay') && ev.target !== el) return;
+  if (['close-settings', 'edit-close'].includes(el.dataset.action) && el.classList.contains('overlay') && ev.target !== el) return;
   act(el.dataset.action, el.dataset.arg, ev);
 });
 
@@ -1089,16 +1211,30 @@ document.addEventListener('submit', (ev) => {
       render(); toast('היעדים נשמרו 🎯');
       return;
     }
+    if (form === 'task-edit') { saveEdit(); return; }
     if (form === 'task') {
       const input = document.getElementById('task-title');
       const title = input.value.trim();
       if (!title) { toast('מה המשימה?'); return; }
-      S.addTask({ title, deadline: ui.taskDeadline, size: ui.taskSize });
+      let ids;
+      if (ui.taskCourse && courseOf(ui.taskCourse)) {
+        const minInput = document.getElementById('new-min');
+        const total = minInput.value ? validMin(minInput.value) : ui.taskMin;
+        if (!total) { toast('משך לא תקין'); return; }
+        const parts = splitMinutes(total);
+        const group = `g${Date.now().toString(36)}`;
+        ids = S.addTasks(parts.map((min, i) => ({
+          title: parts.length > 1 ? `${title} (${i + 1}/${parts.length})` : title,
+          course: ui.taskCourse, kind: ui.taskKind, min, deadline: ui.taskDeadline, own: true, group,
+        })));
+        minInput.value = ''; ui.drafts.min = ''; ui.taskMin = 60; ui.taskKind = 'hw';
+      } else ids = [S.addTask({ title, deadline: ui.taskDeadline, size: ui.taskSize })];
       input.value = ''; ui.drafts.task = ''; ui.taskDeadline = null; ui.taskSize = 'm';
       const { days } = P.plan();
-      const placed = Object.keys(days).find((k) => days[k].some((t) => t.title === title));
+      const placed = Object.keys(days).sort().find((k) => days[k].some((t) => ids.includes(t.id)));
       render();
-      toast(placed ? `נכנסה ל${dayLabel(placed)} ✨` : 'נוספה ✨');
+      const where = placed ? `ל${dayLabel(placed)}` : '';
+      toast(ids.length > 1 ? `נוספה ב-${ids.length} חלקים, החל מ${placed ? dayLabel(placed) : 'עכשיו'} ✨` : where ? `נכנסה ${where} ✨` : 'נוספה ✨');
       return;
     }
     return;
@@ -1168,3 +1304,9 @@ document.addEventListener('visibilitychange', () => {
 S.takeDailySnapshot();
 checkWelcomeBack();
 render();
+
+// הקלדת משך חופשי מבטלת את הסימון של שבבי המשך
+document.addEventListener('input', (ev) => {
+  if (!['new-min', 'edit-min'].includes(ev.target.id) || !ev.target.value) return;
+  ev.target.parentElement.querySelectorAll('.chip.on').forEach((c) => c.classList.remove('on'));
+});
