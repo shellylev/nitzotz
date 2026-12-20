@@ -97,6 +97,13 @@ export function orderDay(list, key) {
   return sorted;
 }
 
+// השלמות של קורס שהושהו עד תאריך מסוים (למשל עד אחרי מבחן בקורס אחר). הגשות לא מושהות
+export function heldUntil(t) {
+  if (t.kind !== 'catchup') return null;
+  const until = S.getSetting('courseHold', {})[t.course];
+  return until && until > S.todayKey() ? until : null;
+}
+
 // דדליין "אמיתי": הגשה, או משימה רגילה עם תאריך. (לשיעורים ולקריאה התאריך הוא רק יעד)
 export const isHard = (t) => !!t.deadline && (!t.course || t.kind === 'hw' || t.kind === 'lab');
 
@@ -126,6 +133,8 @@ function place(tasks, pool, days, load, flags) {
   const queue = tasks.filter((t) => !pinned(t));
   [0, 1, 2].forEach((ph) => queue.filter((t) => phase(t) === ph).forEach((t) => {
     let start = t.notBefore && t.notBefore > today ? t.notBefore : today;
+    const hold = heldUntil(t);
+    if (hold && hold > start) start = hold;
     if (lessonSeq(t) !== null && chain[t.course] > start) start = chain[t.course];
     const min = sizeMin(t);
     const overdue = !!t.deadline && t.deadline < today;

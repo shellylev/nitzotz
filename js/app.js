@@ -300,11 +300,13 @@ function taskRow(t, flags, opts = {}) {
   const flag = flags && flags[t.id];
   if (flag === 'late') meta.push('⏰ הדדליין עבר');
   if (flag === 'tight') meta.push('🔥 צפוף');
-  const rolled = P.rolledFrom(t);
+  const held = !t.done && P.heldUntil(t);
+  if (held) meta.push('⏸️ בהשהיה');
+  const rolled = held ? null : P.rolledFrom(t);
   if (rolled) {
     const from = rolled === S.addDays(S.todayKey(), -1) ? 'אתמול' : dayLabel(rolled);
     meta.push(`<span class="rolled">נדחה מ${from}</span>`);
-  } else if (softPast) meta.push('<span class="rolled">נדחה</span>');
+  } else if (softPast && !held) meta.push('<span class="rolled">נדחה</span>');
   const icon = KIND_ICON[t.kind] ? `${KIND_ICON[t.kind]} ` : '';
   return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${opts.del ? 'deletable' : ''} ${c ? `has-course c-${esc(c.color)}` : ''}">
     ${opts.del ? `<button class="task-x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקת המשימה">×</button>` : ''}
@@ -313,6 +315,27 @@ function taskRow(t, flags, opts = {}) {
     ${!t.done && opts.later ? `<button class="btn-soft tiny" data-action="task-tomorrow" data-arg="${t.id}">להעביר למחר</button>` : ''}
     ${!t.done && opts.now ? `<button class="btn-soft tiny" data-action="task-today" data-arg="${t.id}">להעביר להיום</button>` : ''}
   </div>`;
+}
+
+// השהיית ההשלמות של קורס עד אחרי מבחן בקורס אחר (מוצג כשמסננים לפי הקורס)
+function renderHold(id) {
+  const c = courseOf(id);
+  const open = S.getTasks().filter((t) => t.course === id && t.kind === 'catchup' && !t.done);
+  if (!open.length) return '';
+  const until = P.heldUntil(open[0]);
+  if (until) {
+    return `<div class="hold"><span>⏸️ ההשלמות של ${esc(c.short || c.name)} חוזרות ב${dayLabel(until)}</span>
+      <button class="btn-soft tiny" data-action="hold-off" data-arg="${esc(id)}">להחזיר עכשיו</button></div>`;
+  }
+  const today = S.todayKey();
+  const exams = (S.getSemester().events || []).filter((e) => e.kind === 'exam' && e.date > today);
+  const own = exams.filter((e) => e.course === id).map((e) => e.date).sort()[0];
+  const before = exams.filter((e) => e.course !== id && own && e.date < own).sort((a, b) => a.date.localeCompare(b.date));
+  if (!before.length) return '';
+  return `<details class="hold-pick"><summary>⏸️ לדחות את ההשלמות של ${esc(c.short || c.name)}</summary>
+    <p class="muted" style="margin:8px 0 6px">${open.length} שיעורים יחכו עד אחרי המבחן שתבחרי. הגשות נשארות במקום.</p>
+    <div class="chips">${before.map((e) => `<button class="chip" data-action="hold-on" data-arg="${esc(id)}|${S.addDays(e.date, 1)}">
+      אחרי ${esc(courseOf(e.course)?.short || '')} <small>${fmtDate(e.date)}</small></button>`).join('')}</div></details>`;
 }
 
 function deadlineChips() {
@@ -379,6 +402,7 @@ function renderTasks() {
         <button class="${ui.taskMode !== 'weeks' ? 'on' : ''}" data-action="task-mode" data-arg="days">ימים</button>
         <button class="${ui.taskMode === 'weeks' ? 'on' : ''}" data-action="task-mode" data-arg="weeks">שבועות</button>
       </div>
+      ${sel ? renderHold(sel) : ''}
     </section>`;
   }
 
@@ -1081,6 +1105,15 @@ function act(action, arg, ev) {
     }
     case 'task-mode': ui.taskMode = arg; break;
     case 'task-course': ui.course = arg || null; ui.taskCourse = ui.course; ui.dayLimit = 14; break;
+    case 'hold-on': {
+      const [id, until] = arg.split('|');
+      S.setSetting('courseHold', { ...S.getSetting('courseHold', {}), [id]: until });
+      toast(`ההשלמות יחזרו ב${dayLabel(until)} ⏸️`); break;
+    }
+    case 'hold-off': {
+      const { [arg]: _, ...rest } = S.getSetting('courseHold', {});
+      S.setSetting('courseHold', rest); toast('ההשלמות חזרו ללו״ז'); break;
+    }
     case 'new-course': ui.taskCourse = arg || null; break;
     case 'new-kind': ui.taskKind = arg; break;
     case 'new-min': ui.taskMin = Number(arg); document.getElementById('new-min').value = ''; break;

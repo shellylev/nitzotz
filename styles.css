@@ -394,3 +394,8 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 .min-chip { width: 84px; font: inherit; font-size: 16px; color: var(--text); padding: 7px 10px; text-align: center; }
 .edit-all { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 14px; }
 .edit-all input { width: 20px; height: 20px; accent-color: var(--lav); }
+
+/* pause a course's catch-up lessons */
+.hold, .hold-pick { margin-top: 12px; font-size: 14px; }
+.hold { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hold-pick summary { cursor: pointer; color: var(--muted); }
