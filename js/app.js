@@ -21,7 +21,7 @@ const ui = {
   settings: false,
   waterMore: false,
   welcome: null, // רשימת הימים שלא הוזנו, כשמוצג מסך "ברוכה השבה"
-  drafts: { meal: '', task: '', min: '', bulk: '' }, // טקסט שהוקלד ועוד לא נשלח – נשמר גם כשהמסך מתרענן
+  drafts: { meal: '', task: '', min: '', bulk: '', bulkCat: '' }, // טקסט שהוקלד ועוד לא נשלח – נשמר גם כשהמסך מתרענן
   mealLoading: false,
   mealError: null,
   mealDraft: null, // הערכה שחזרה מ-Gemini ומחכה לאישור
@@ -430,8 +430,15 @@ function renderTasks() {
       </div>`}
       <div class="row" style="margin-top:12px"><button class="btn-main" type="submit">הוספה ✨</button></div>
     </form>
-    <details class="hold-pick bulk" ${ui.drafts.bulk ? 'open' : ''}><summary>📋 להוסיף רשימה שלמה</summary>
-      <p class="muted" style="margin:8px 0 6px">משימה בכל שורה${newCourse || newCat ? `, והן ייכנסו ל<b>${esc(newCat || newCourse.short || newCourse.name)}</b>` : ''}.
+    <details class="hold-pick bulk" ${ui.bulkOpen ? 'open' : ''}><summary>📋 להוסיף רשימה שלמה</summary>
+      <p class="muted" style="margin:10px 0 4px">לאן להוסיף?</p>
+      <div class="chips"><button type="button" class="chip ${newCourse || newCat || ui.drafts.bulkCat ? '' : 'on'}" data-action="bulk-to" data-arg="">בלי קטגוריה</button>
+        ${cats().map((n) => `<button type="button" class="chip course-chip c-cat ${newCat === n && !ui.drafts.bulkCat ? 'on' : ''}"
+          data-action="bulk-to" data-arg="cat:${esc(n)}">${esc(n)}</button>`).join('')}
+        ${courses().map((c) => `<button type="button" class="chip course-chip c-${esc(c.color)} ${newCourse === c && !ui.drafts.bulkCat ? 'on' : ''}"
+          data-action="bulk-to" data-arg="${esc(c.id)}">${esc(c.short || c.name)}</button>`).join('')}</div>
+      <input id="bulk-cat" type="text" maxlength="30" autocomplete="off" placeholder="או שם של קטגוריה חדשה" aria-label="שם של קטגוריה חדשה" value="${esc(ui.drafts.bulkCat)}" />
+      <p class="muted" style="margin:12px 0 6px">משימה בכל שורה.
         אפשר להוסיף אחרי | את מספר הדקות והערה.</p>
       <textarea id="bulk-text" rows="4" placeholder="לבחור תמונה | 30 | עם רקע בהיר">${esc(ui.drafts.bulk)}</textarea>
       <div class="row" style="margin-top:8px"><button class="btn-soft" type="button" data-action="bulk-add">הוספת הרשימה</button></div>
@@ -1026,7 +1033,11 @@ function render() {
   const nm = document.getElementById('new-min');
   if (nm) ui.drafts.min = nm.value;
   const bt = document.getElementById('bulk-text');
-  if (bt) ui.drafts.bulk = bt.value;
+  if (bt) {
+    ui.drafts.bulk = bt.value;
+    ui.drafts.bulkCat = document.getElementById('bulk-cat').value;
+    ui.bulkOpen = bt.closest('details').open;
+  }
   readEdit();
   const gt = document.getElementById('grat-text');
   if (gt) ui.drafts.grat = gt.value;
@@ -1186,6 +1197,9 @@ function act(action, arg, ev) {
       S.setSetting('courseHold', rest); toast('ההשלמות חזרו ללו״ז'); break;
     }
     case 'new-course': ui.taskCourse = arg || null; break;
+    case 'bulk-to':
+      ui.taskCourse = arg || null;
+      document.getElementById('bulk-cat').value = ''; break; // בחירה בשבב מבטלת שם חדש שהוקלד
     case 'cat-add': {
       const name = (prompt('שם הקטגוריה:') || '').trim().slice(0, 30);
       if (!name) return;
@@ -1204,12 +1218,21 @@ function act(action, arg, ev) {
       S.setSetting('taskCats', S.getSetting('taskCats', []).filter((n) => n !== arg));
       ui.course = null; ui.taskCourse = null; break;
     case 'bulk-add': {
-      const added = addBulk(document.getElementById('bulk-text').value);
+      const box = document.getElementById('bulk-text');
+      const nameBox = document.getElementById('bulk-cat');
+      if (!box.value.trim()) { toast('הרשימה ריקה'); return; }
+      const name = nameBox.value.trim().slice(0, 30);
+      if (name) {
+        S.setSetting('taskCats', [...new Set([...S.getSetting('taskCats', []), name])]);
+        ui.taskCourse = `cat:${name}`;
+      }
+      const into = catOf(ui.taskCourse) || (ui.taskCourse && (courseOf(ui.taskCourse)?.short || courseOf(ui.taskCourse)?.name));
+      const added = addBulk(box.value);
       if (added === null) { toast('הרשימה ריקה'); return; }
-      document.getElementById('bulk-text').value = '';
-      ui.drafts.bulk = '';
+      box.value = ''; nameBox.value = '';
+      box.closest('details').open = false;
       if (ui.taskCourse) ui.course = ui.taskCourse;
-      toast(added ? `נוספו ${added} משימות ✨` : 'כל המשימות האלה כבר קיימות'); break;
+      toast(added ? `${added === 1 ? 'נוספה משימה אחת' : `נוספו ${added} משימות`}${into ? ` ל${into}` : ''} ✨` : 'כל המשימות האלה כבר קיימות'); break;
     }
     case 'new-kind': ui.taskKind = arg; break;
     case 'new-min': ui.taskMin = Number(arg); document.getElementById('new-min').value = ''; break;
