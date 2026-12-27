@@ -272,7 +272,7 @@ function addBulk(text) {
       note: rest.filter((x) => x && x !== minText && x !== dateText && x !== 'הגשה').join(' ').slice(0, 300) });
   });
   if (!rows.length) return null;
-  drop.forEach((r) => S.getTasks().filter((t) => !t.done && t.src === 'list' && partOf(t).base === r.title
+  drop.forEach((r) => S.getTasks().filter((t) => !t.done && partOf(t).base === r.title
     && (t.course || null) === r.course).forEach((t) => S.removeTask(t.id)));
 
   const src = headed ? { src: 'list' } : {};
