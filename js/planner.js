@@ -117,13 +117,28 @@ export function focusNow() {
 // דדליין "אמיתי": הגשה, או משימה רגילה עם תאריך. (לשיעורים ולקריאה התאריך הוא רק יעד)
 export const isHard = (t) => !!t.deadline && (!t.course || t.kind === 'hw' || t.kind === 'lab');
 
+// משימות שהסדר ביניהן חשוב: אותה קטגוריה (לפי סדר הרשימה), או חלקים של אותה מטלה.
+// משימה שקבועה ליום מסוים (ביקור, תור) לא מעכבת את מה שאחריה
+function seqKey(t) {
+  if (t.notBefore && t.notBefore === t.deadline) return null;
+  if (t.cat) return `cat:${t.cat}`;
+  const m = t.course && /^(.*) \(\d+\/\d+\)$/.exec(t.title);
+  return m ? `${t.course}:${m[1]}` : null;
+}
+
 // מחלק קבוצת משימות לימים, לפי קופת זמן אחת
 function place(tasks, pool, days, load, flags) {
   const today = S.todayKey();
   const cap = (k) => dayCapacity(k, pool);
   // שיעור לא ישובץ ליום מוקדם יותר מהשיעור שלפניו באותו קורס (תרגול 2 לא לפני הרצאה 2)
   const chain = {};
+  const seqs = {};
+  // היום האחרון שבו שובצה משימה קודמת ברצף, אם יש כזו
+  const prevDay = (t) => (seqs[seqKey(t)] || []).filter((x) => x.created < t.created)
+    .reduce((a, x) => (x.day > a ? x.day : a), '');
   const put = (k, t) => {
+    const sk = seqKey(t);
+    if (sk) (seqs[sk] = seqs[sk] || []).push({ created: t.created, day: k });
     (days[k] = days[k] || []).push(t); load[k] = (load[k] || 0) + sizeMin(t);
     if (lessonSeq(t) !== null && (!chain[t.course] || k > chain[t.course])) chain[t.course] = k;
   };
@@ -157,6 +172,13 @@ function place(tasks, pool, days, load, flags) {
     const hold = heldUntil(t);
     if (hold && hold > start) start = hold;
     if (lessonSeq(t) !== null && chain[t.course] > start) start = chain[t.course];
+    // משימה לא תופיע לפני מה שקודם לה. בלי דדליין – לפחות יום אחרי ("לעקוב אחרי תשובה" אחרי "לשלוח").
+    // עם דדליין – אפשר באותו יום, ורק אם הדדליין לא נפגע
+    const prev = prevDay(t);
+    if (prev) {
+      const from = t.cat && !t.deadline ? S.addDays(prev, 1) : prev;
+      if (from > start && !(t.deadline && t.deadline >= start && from > t.deadline)) start = from;
+    }
     const min = sizeMin(t);
     const overdue = !!t.deadline && t.deadline < today;
     if (overdue && isHard(t)) flags[t.id] = 'late';
