@@ -2,6 +2,7 @@ import { APP_NAME, APP_VERSION, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, PET
 import * as S from './store.js';
 import * as G from './gemini.js';
 import * as P from './planner.js';
+import * as Y from './sync.js';
 
 const ALL_VIT = VITAMIN_SLOTS.flatMap((s) => s.items);
 // תוסף של "יום כן, יום לא": אם נלקח אתמול – היום יום מנוחה ממנו (❄️), והוא לא נספר
@@ -430,6 +431,7 @@ function taskRow(t, flags, opts = {}) {
   // שיעור או קריאה שהיעד שלהם עבר: בלי תאריך ישן ובלי אזעקה, רק הסימון הכתום
   const softPast = t.deadline && t.deadline < S.todayKey() && !P.isHard(t) && !t.done;
   if (t.deadline && !softPast) meta.push(`עד ${dayLabel(t.deadline)}`);
+  if (t.urgent && !t.done) meta.push('❗ דחוף');
   const flag = flags && flags[t.id];
   if (flag === 'late') meta.push('⏰ הדדליין עבר');
   if (flag === 'tight') meta.push('🔥 צפוף');
@@ -523,7 +525,7 @@ function renderTasks() {
   const today = S.todayKey();
   const { days, load, flags } = P.plan();
   let html = `<div class="datebar"><div></div><div class="title"><b>משימות</b>
-      <small>זורקים משימה – והיא מקבלת יום לבד</small></div><div></div></div>`;
+      <small>זורקים משימה – והיא מקבלת יום לבד</small></div><div></div></div>${renderSyncBar()}`;
 
   const newCourse = ui.taskCourse ? courseOf(ui.taskCourse) : null;
   const newCat = catOf(ui.taskCourse);
@@ -1079,11 +1081,131 @@ function renderWeek() {
   return html;
 }
 
+// ---------- סנכרון עם הגיליון ----------
+const syncTime = () => {
+  const at = Y.lastSync();
+  return at ? `סונכרן ${at.slice(0, 10) === S.todayKey() ? 'היום' : `ב${dayLabel(at.slice(0, 10))}`} ב-${at.slice(11, 16)}` : 'עוד לא סונכרן';
+};
+function renderSyncBar() {
+  if (!Y.isReady()) return '';
+  return `<div class="sync-bar"><button class="btn-soft tiny" data-action="sync" ${ui.syncing ? 'disabled' : ''}>🔄 סנכרון</button>
+    <small class="muted">${ui.syncing ? 'מסנכרנים…' : ui.syncError ? `⚠️ ${esc(ui.syncError)}` : syncTime()}</small></div>`;
+}
+function renderSyncSettings() {
+  const body = Y.isReady() ? `<p class="muted">מחובר ✓ ${syncTime()}. הסנכרון רץ לבד בפתיחה ואחרי כל שינוי במשימות.</p>
+      ${ui.syncError ? `<p class="muted">⚠️ ${esc(ui.syncError)}</p>` : ''}
+      <div class="row"><button class="btn-soft" data-action="sync" ${ui.syncing ? 'disabled' : ''}>${ui.syncing ? 'מסנכרנים…' : '🔄 סנכרון עכשיו'}</button>
+        <button class="btn-soft" data-action="sync-off">ניתוק</button></div>`
+    : Y.hasConfig() ? `<p class="muted">הקישור והקוד נשמרו. עכשיו רואים מה עומד להשתנות. שום דבר לא נכתב לפני שמאשרים.</p>
+      ${ui.syncError ? `<p class="muted">⚠️ ${esc(ui.syncError)}</p>` : ''}
+      <div class="row"><button class="btn-soft" data-action="sync-preview" ${ui.syncing ? 'disabled' : ''}>${ui.syncing ? 'קוראים את הגיליון…' : 'להראות לי מה ישתנה'}</button>
+        <button class="btn-soft" data-action="sync-off">ביטול</button></div>`
+    : `<p class="muted">מדביקים פעם אחת את הקישור ואת הקוד הסודי מהסקריפט שבגיליון. שניהם נשמרים רק במכשיר הזה.</p>
+      <form class="sync-form" data-form="sync">
+        <input type="url" id="sync-url" dir="ltr" autocomplete="off" placeholder="https://script.google.com/…/exec" aria-label="קישור הסקריפט" />
+        <input type="password" id="sync-code" dir="ltr" autocomplete="off" placeholder="הקוד הסודי" aria-label="הקוד הסודי" />
+        <button class="btn-soft" type="submit">שמירה</button>
+      </form>
+      <button class="link-today" data-action="sync-script">העתקת הסקריפט לגיליון</button>`;
+  return `<h3 class="sub">🔄 סנכרון עם הגיליון</h3>${body}`;
+}
+
+// מסך האישור לפני הכתיבה הראשונה
+function renderSyncPreview() {
+  const pv = ui.syncPv;
+  const pr = Y.proposal(pv);
+  const sec = (title, list, line, open) => (list.length
+    ? `<details class="hold-pick sync-sec" ${open ? 'open' : ''}><summary>${title} <b>${list.length}</b></summary>${list.map(line).join('')}</details>` : '');
+  const pairLine = (p) => {
+    const off = pv.off.includes(p.row.id);
+    return `<div class="sync-line ${off ? 'is-off' : ''}"><div><small class="muted">בגיליון</small> ${esc(p.row.title)}<br><small class="muted">בניצוץ</small> ${esc(p.unit.title)}</div>
+      <button class="chip" data-action="sync-pair" data-arg="${esc(p.row.id)}">${off ? 'כן אותה משימה' : 'לא אותה משימה'}</button></div>`;
+  };
+  const maybeLine = (p) => {
+    const on = pv.on.includes(p.id);
+    return `<div class="sync-line"><div><small class="muted">בגיליון</small> ${esc(p.row.title)}<br><small class="muted">בניצוץ</small> ${esc(p.unit.title)}</div>
+      <button class="chip ${on ? 'on' : ''}" data-action="sync-maybe" data-arg="${esc(p.id)}">${on ? '✓ אותה משימה' : 'אותה משימה'}</button></div>`;
+  };
+  const dateLine = (p) => {
+    const sheet = pv.sheetDate.includes(p.row.id);
+    return `<div class="sync-line"><div>${esc(p.unit.title)}</div><div class="chips">
+      <button class="chip ${sheet ? '' : 'on'}" data-action="sync-date" data-arg="${esc(p.row.id)}|app">ניצוץ ${fmtDate(p.unit.date)}</button>
+      <button class="chip ${sheet ? 'on' : ''}" data-action="sync-date" data-arg="${esc(p.row.id)}|sheet">גיליון ${fmtDate(p.row.date)}</button></div></div>`;
+  };
+  const plain = (text, extra) => `<div class="sync-line"><div>${esc(text)}${extra ? ` <small class="muted">${esc(extra)}</small>` : ''}</div></div>`;
+  const place = (u) => (u.course ? courseOf(u.course)?.short : u.cat) || 'כללי';
+  const writes = pr.adds.length + pr.doneToSheet.length + pr.dates.filter((p) => !pv.sheetDate.includes(p.row.id)).length;
+  return `<div class="overlay"><section class="card sheet" data-stop>
+      <h2>🔄 מה עומד להשתנות</h2>
+      <p class="muted">עוד לא נכתב כלום. אפשר לפתוח כל חלק ולתקן.</p>
+      ${sec('❓ אולי זו אותה משימה?', pv.maybe, maybeLine, true)}
+      ${sec('👀 התאמות שכדאי לוודא', pv.pairs.filter((p) => p.score < 0.8), pairLine)}
+      ${sec('✓ התאמות ברורות', pv.pairs.filter((p) => p.score >= 0.8), pairLine)}
+      <h3 class="sub">ייכתב לגיליון</h3>
+      ${sec('📅 תאריכים שונים, מה נכון?', pr.dates, dateLine, true)}
+      ${sec('➕ שורות חדשות', pr.adds, (u) => plain(u.title, place(u)), true)}
+      ${sec('✅ יסומנו כבוצעו בגיליון', pr.doneToSheet, (p) => plain(p.row.title, p.row.id), true)}
+      ${writes ? '' : '<p class="muted">כלום.</p>'}
+      <h3 class="sub">ישתנה בניצוץ</h3>
+      ${sec('➕ משימות חדשות', pr.imports, (r) => plain(r.title, r.id), true)}
+      ${sec('✅ יסומנו כבוצעו', pr.doneToApp, (p) => plain(p.unit.title))}
+      ${sec('📅 יקבלו תאריך מהגיליון', pr.sheetDates, (p) => plain(p.unit.title, fmtDate(p.row.date)))}
+      ${pr.appDates.length ? `<p class="muted">ל-${pr.appDates.length} משימות יש תאריך רק בניצוץ. הוא נשאר בניצוץ ולא נכתב לגיליון.</p>` : ''}
+      ${pv.noId ? `<p class="muted">ל-${pv.noId} שורות בגיליון אין id, אז הן לא מסתנכרנות.</p>` : ''}
+      <div class="row" style="margin-top:16px">
+        <button class="btn-main" data-action="sync-approve" ${ui.syncing ? 'disabled' : ''}>${ui.syncing ? 'מסנכרנים…' : `אישור (${writes} שינויים בגיליון)`}</button>
+        <button class="btn-soft" data-action="sync-cancel">לא עכשיו</button></div>
+    </section></div>`;
+}
+
+// לרענן בלי לאבד את מקום הגלילה ואת החלקים שנפתחו
+function keepScroll(fn) {
+  const name = (d) => d.querySelector('summary').firstChild.textContent;
+  const top = document.querySelector('.sheet')?.scrollTop || 0;
+  const open = new Map([...document.querySelectorAll('.sync-sec')].map((d) => [name(d), d.open]));
+  fn();
+  document.querySelectorAll('.sync-sec').forEach((d) => { if (open.has(name(d))) d.open = open.get(name(d)); });
+  const sheet = document.querySelector('.sheet');
+  if (sheet) sheet.scrollTop = top;
+}
+const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+// quiet: סנכרון ברקע. לא מרענן את המסך בזמן הקלדה, ולא מקפיץ הודעות
+async function runSync(work, quiet) {
+  if (ui.syncing && quiet) { if (Y.isRunning()) Y.sync().catch(() => {}); return null; } // ירוץ שוב מיד אחרי הנוכחי
+  ui.syncing = true;
+  if (!quiet) render();
+  let r = null;
+  try {
+    r = await work();
+    ui.syncError = null;
+  } catch (e) {
+    ui.syncError = Y.ERRORS[e.reason] || 'הסנכרון לא הצליח';
+    if (!e.reason) console.error(e);
+    if (!quiet) toast(ui.syncError);
+  }
+  ui.syncing = false;
+  if (r?.askGone && document.visibilityState === 'visible') {
+    const ok = confirm(`${r.askGone} משימות נעלמו מניצוץ ביחד. לסמן אותן כבוצעו בגיליון? "ביטול" יחזיר אותן לניצוץ.`);
+    return runSync(() => (ok ? Y.sync({ confirmGone: true }) : Y.restoreGone()), quiet);
+  }
+  if (!quiet || !typing()) render();
+  return r;
+}
+function syncToast(r) {
+  if (!r) return;
+  const n = r.toApp + r.imported;
+  const m = r.toSheet + r.added;
+  toast(n || m ? `סונכרן ✨ ${m} עדכונים לגיליון, ${n} לניצוץ` : 'הכול מסונכרן ✨');
+}
+const syncOnOpen = () => { if (Y.isReady()) runSync(() => Y.sync(), true); };
+
 function renderSettings() {
   return `<div class="overlay" data-action="close-settings">
     <section class="card sheet" data-stop>
       <h2>⚙️ הגדרות</h2>
-      <p class="muted">כרגע הנתונים נשמרים רק במכשיר הזה.</p>
+      <p class="muted">${Y.isReady() ? 'המשימות מסונכרנות עם הגיליון. כל השאר נשמר רק במכשיר הזה.' : 'כרגע הנתונים נשמרים רק במכשיר הזה.'}</p>
+
+      ${renderSyncSettings()}
 
       <h3 class="sub">🌸 עריכת הסאדהנה</h3>
       <p class="muted">אפשר לשנות שם (פשוט לכתוב), להזיז למעלה, להסיר או להוסיף.</p>
@@ -1203,6 +1325,7 @@ function render() {
     </nav>
     ${ui.settings ? renderSettings() : ''}
     ${ui.edit ? renderTaskEdit() : ''}
+    ${ui.syncPv ? renderSyncPreview() : ''}
     ${ui.welcome ? renderWelcome() : ''}`;
 }
 
@@ -1345,6 +1468,33 @@ function act(action, arg, ev) {
     }
     case 'focus-off': S.setSetting('focus', null); toast('כל הקורסים חזרו ללו״ז'); break;
     case 'copy-list': copyList(arg === 'new'); return;
+    case 'sync': runSync(() => Y.sync()).then(syncToast); return;
+    case 'sync-preview': runSync(() => Y.preview()).then((pv) => {
+      if (pv) { ui.syncPv = pv; ui.settings = false; render(); }
+    }); return;
+    case 'sync-pair': case 'sync-maybe': {
+      const k = action === 'sync-pair' ? 'off' : 'on';
+      const l = ui.syncPv[k];
+      ui.syncPv[k] = l.includes(arg) ? l.filter((x) => x !== arg) : [...l, arg];
+      keepScroll(render); return;
+    }
+    case 'sync-date': {
+      const [id, side] = arg.split('|');
+      const l = ui.syncPv.sheetDate.filter((x) => x !== id);
+      ui.syncPv.sheetDate = side === 'sheet' ? [...l, id] : l;
+      keepScroll(render); return;
+    }
+    case 'sync-approve': runSync(() => Y.approve(ui.syncPv)).then((r) => {
+      if (Y.isReady()) { ui.syncPv = null; render(); }
+      syncToast(r);
+    }); return;
+    case 'sync-cancel': ui.syncPv = null; break;
+    case 'sync-off':
+      if (Y.isReady() && !confirm('לנתק את הגיליון? המשימות יישארו בשני המקומות, ולא יתעדכנו.')) return;
+      Y.disconnect(); ui.syncError = null; toast('נותק'); break;
+    case 'sync-script':
+      fetch('sheet-sync.gs').then((r) => r.text()).then((t) => navigator.clipboard.writeText(t))
+        .then(() => toast('הסקריפט הועתק 📋')).catch(() => toast('ההעתקה לא הצליחה')); return;
     case 'hold-off': {
       const { [arg]: _, ...rest } = S.getSetting('courseHold', {});
       S.setSetting('courseHold', rest); toast('ההשלמות חזרו ללו״ז'); break;
@@ -1499,6 +1649,15 @@ document.addEventListener('submit', (ev) => {
       render(); toast('נרשם 🍽️');
       return;
     }
+    if (form === 'sync') {
+      const url = document.getElementById('sync-url').value.trim();
+      const code = document.getElementById('sync-code').value.trim();
+      if (!Y.URL_RE.test(url)) { toast('הקישור צריך להתחיל ב-script.google.com ולהסתיים ב-exec'); return; }
+      if (!code) { toast('חסר הקוד הסודי'); return; }
+      Y.configure(url, code); ui.syncError = null;
+      render(); toast('נשמר ✓');
+      return;
+    }
     if (form === 'gemini') {
       const k = document.getElementById('gemini-key').value.trim();
       if (!k) return;
@@ -1616,11 +1775,14 @@ document.addEventListener('visibilitychange', () => {
   S.takeDailySnapshot();
   checkWelcomeBack();
   render();
+  syncOnOpen();
 });
 
 S.takeDailySnapshot();
 checkWelcomeBack();
 render();
+Y.autoSync(() => runSync(() => Y.sync(), true));
+syncOnOpen();
 
 // הקלדת משך חופשי מבטלת את הסימון של שבבי המשך
 document.addEventListener('input', (ev) => {

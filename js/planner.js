@@ -161,6 +161,7 @@ function place(tasks, pool, days, load, flags) {
   // אחריהם הגשות ומשימות שהתאריך שלהן עבר, ובסוף שיעורים ולימוד. מה שהצטבר נפרש על הימים
   // הקרובים לפי הזמן הפנוי, ולא נערם על היום.
   const phase = (t) => {
+    if (t.urgent && !t.deadline) return 0;
     if (isHard(t)) return t.deadline < today ? 1 : 0;
     return t.kind === 'hw' || t.kind === 'lab' ? 1 : 2; // הגשה בלי תאריך – כמו הגשה שעבר זמנה
   };
@@ -189,7 +190,7 @@ function place(tasks, pool, days, load, flags) {
 
     // משימות של קטגוריה (כמו קורות חיים) בלי דדליין: לכל היותר אחת ביום, כדי לא להציף
     const sameCat = (x) => x.cat === t.cat && !x.deadline;
-    const catFull = (k) => t.cat && !t.deadline
+    const catFull = (k) => t.cat && !t.deadline && !t.urgent
       && ((days[k] || []).some(sameCat) || (k === today && doneOn(today).some(sameCat)));
 
     const late = capLate && phase(t) === 1;
@@ -225,8 +226,9 @@ function place(tasks, pool, days, load, flags) {
 
 // מחזיר { days: {key: [task]}, load: {key: {study, reg}}, flags: {id: 'late'|'tight'} }
 export function plan() {
+  const by = (t) => t.deadline || (t.urgent ? S.todayKey() : '9999'); // דחוף בלי תאריך: ראשון בתור
   const open = S.getTasks().filter((t) => !t.done).sort((a, b) =>
-    (a.deadline || '9999').localeCompare(b.deadline || '9999') || a.created - b.created);
+    by(a).localeCompare(by(b)) || a.created - b.created);
 
   const days = {};
   const flags = {};

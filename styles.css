@@ -172,7 +172,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 
 .water-more { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--card-border); }
 .water-custom { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
-.water-custom input {
+.water-custom input, .sync-form input {
   width: 110px; padding: 9px 12px; border-radius: 999px; font: inherit; font-size: 16px;
   border: 1.5px solid var(--card-border); background: var(--card); color: var(--text); text-align: center;
 }
@@ -411,3 +411,11 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
   border: 1.5px solid var(--card-border); background: var(--card); color: var(--text); resize: vertical; }
 
 .course-chip.on small { color: inherit; opacity: 0.75; }
+
+/* סנכרון עם הגיליון */
+.sync-bar { display: flex; align-items: center; gap: 10px; margin: 0 4px 12px; }
+.sync-form { display: grid; gap: 8px; }
+.sync-sec { margin-top: 8px; }
+.sync-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.08); font-size: 14px; }
+.sync-line > div:first-child { flex: 1 1 200px; overflow-wrap: anywhere; }
+.sync-line.is-off > div { opacity: .5; }
