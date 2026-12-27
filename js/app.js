@@ -197,6 +197,11 @@ const courseOf = (id) => courses().find((c) => c.id === id) || null;
 // קטגוריות למשימות שאינן לימודים (למשל "קורות חיים"). בסינון ובטופס הן מזוהות כ-"cat:שם"
 const cats = () => [...new Set([...S.getSetting('taskCats', []), ...S.getTasks().map((t) => t.cat).filter(Boolean)])];
 const catOf = (sel) => (sel && sel.startsWith('cat:') && cats().includes(sel.slice(4)) ? sel.slice(4) : null);
+// לכל קטגוריה צבע משלה
+const catStyle = (n) => {
+  const hue = Math.round(70 + cats().indexOf(n) * 137.5) % 360;
+  return `style="--c:hsl(${hue} 58% 66%);--c-soft:hsl(${hue} 58% 50% / .28)"`;
+};
 const fmtMin = (m) => (m < 60 ? `${m} דק׳` : `${r1(m / 60)} ש׳`);
 const KIND_ICON = { catchup: '🎧', hw: '✍️', lab: '🧪', exam: '📚', read: '📖' };
 const NEW_KINDS = [['hw', '✍️ הגשה'], ['read', '📖 קריאה / השלמה'], ['exam', '📚 לימוד למבחן']];
@@ -228,31 +233,106 @@ const minChips = (list, val, draft, action, inputId) => `<div class="chips">${li
   `<button type="button" class="chip ${!draft && val === m ? 'on' : ''}" data-action="${action}" data-arg="${m}">${l}</button>`).join('')}
   <input type="number" inputmode="numeric" min="5" max="1200" id="${inputId}" class="chip min-chip" placeholder="דקות" value="${esc(draft)}" aria-label="משך אחר, בדקות" /></div>`;
 
-// הוספת רשימה: שורה לכל משימה, "שם | דקות | הערה". מה שכבר קיים ופתוח לא נוסף פעמיים
+// הוספת רשימה: שורה לכל משימה, "שם | דקות | תאריך | הערה". מה שכבר קיים ופתוח לא נוסף פעמיים.
+// שורת כותרת "## נושא" מכניסה את מה שמתחתיה לקטגוריה (או לקורס) בשם הזה. מה שמסומן [x] לא נכנס
 function addBulk(text) {
   const cat = catOf(ui.taskCourse);
   const course = !cat && ui.taskCourse && courseOf(ui.taskCourse) ? ui.taskCourse : null;
-  const rows = text.split('\n').map((line) => {
-    const [first, ...rest] = line.replace(/\*\*/g, '').replace(/^[\s*•–-]*(?:\d+\s*[.)]+\s*)?/, '').split('|').map((x) => x.trim());
+  let into = { cat, course };
+  let headed = false;
+  const rows = [];
+  text.split('\n').forEach((line) => {
+    const head = /^\s*(#+)\s+(.+)$/.exec(line);
+    if (head) {
+      if (head[1].length < 2) return;
+      headed = true;
+      const name = head[2].trim().slice(0, 40);
+      const c = courses().find((x) => x.short === name || x.name === name);
+      into = c ? { cat: null, course: c.id } : { cat: name, course: null };
+      return;
+    }
+    if (/^[\s*•–-]*\[[xX]\]/.test(line)) return;
+    const [first, ...rest] = line.replace(/\*\*/g, '').replace(/^[\s*•–-]*(?:\[ ?\]\s*)?(?:\d+\s*[.)]+\s*)?/, '').split('|').map((x) => x.trim());
+    if (!first) return;
     const minText = rest.find((x) => /^\d+$/.test(x));
-    return { title: first.slice(0, 120), min: minText ? validMin(minText) : null, note: rest.filter((x) => x && x !== minText).join(' ') };
-  }).filter((r) => r.title);
+    // "2026-12-31" – עד התאריך; "@2026-12-31" – בדיוק ביום הזה
+    const dateText = rest.find((x) => /^@?\d{4}-\d\d-\d\d$/.test(x));
+    const deadline = dateText ? dateText.replace('@', '') : null;
+    rows.push({ ...into, title: first.slice(0, 120), min: minText ? validMin(minText) : null, deadline, notBefore: dateText?.startsWith('@') ? deadline : null, hw: rest.includes('הגשה'),
+      note: rest.filter((x) => x && x !== minText && x !== dateText && x !== 'הגשה').join(' ').slice(0, 300) });
+  });
   if (!rows.length) return null;
-  // אם הרשימה כבר נוספה בלי קטגוריה – המשימות הקיימות עוברות אליה ולא מוכפלות
-  const titles = new Set(rows.map((r) => r.title));
-  const adopt = cat ? movable().filter((t) => titles.has(t.title)) : [];
-  if (adopt.length) toCat(adopt, cat);
-  const exists = new Set(S.getTasks().filter((t) => !t.done && (t.cat || null) === cat && (t.course || null) === course).map((t) => t.title));
-  const fresh = rows.filter((r) => !exists.has(r.title));
-  if (fresh.length) {
-    S.addTasks(fresh.map((r) => ({
-      title: r.title, deadline: null,
-      ...(r.note ? { note: r.note.slice(0, 300) } : {}),
-      ...(course ? { course, kind: 'read', own: true, min: r.min || 60 } : r.min ? { min: r.min } : { size: 'm' }),
-      ...(cat ? { cat } : {}),
-    })));
+
+  const src = headed ? { src: 'list' } : {};
+  const seen = new Set();
+  let count = 0;
+  const fresh = [];
+  rows.forEach((r) => {
+    const key = `${r.course || ''}|${r.title}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    // רשימה לפי נושאים אפשר לייבא שוב ושוב: מה שכבר נמצא באפליקציה, גם אם בוצע, לא מוכפל
+    const same = S.getTasks().filter((t) => partOf(t).base === r.title && (t.course || null) === r.course
+      && (headed || (!t.done && (t.cat || null) === r.cat)));
+    if (same.length) {
+      if (headed) same.forEach((t) => S.updateTask(t.id, src));
+      const loose = same.filter((t) => r.cat && !t.cat && !t.done);
+      if (loose.length) { toCat(loose, r.cat); count += 1; }
+      return;
+    }
+    // אם נוספה קודם בלי קטגוריה – עוברת אליה ולא מוכפלת
+    const adopt = r.cat ? movable().filter((t) => t.title === r.title) : [];
+    if (adopt.length) { toCat(adopt, r.cat); count += 1; return; }
+    count += 1;
+    const base = { title: r.title, deadline: r.deadline, ...(r.notBefore ? { notBefore: r.notBefore } : {}), ...(r.note ? { note: r.note } : {}), ...src };
+    if (r.course) {
+      const parts = splitMinutes(r.min || 60);
+      const group = `g${Date.now().toString(36)}${count}`;
+      parts.forEach((min, i) => fresh.push({ ...base, course: r.course, kind: r.hw ? 'hw' : 'read', own: true, min,
+        ...(parts.length > 1 ? { group, title: `${r.title} (${i + 1}/${parts.length})` } : {}) }));
+    } else fresh.push({ ...base, ...(r.min ? { min: r.min } : { size: 'm' }), ...(r.cat ? { cat: r.cat } : {}) });
+  });
+  if (headed) {
+    const names = rows.map((r) => r.cat).filter(Boolean);
+    S.setSetting('taskCats', [...new Set([...S.getSetting('taskCats', []), ...names])]);
+    ui.taskCourse = null; ui.course = null;
   }
-  return fresh.length + adopt.length;
+  if (fresh.length) S.addTasks(fresh);
+  return count;
+}
+
+// כל המשימות הפתוחות כרשימה לפי נושאים, להדבקה בצ'ק ליסט. ישיבות וחלקים של אותה משימה – שורה אחת
+function exportList(onlyNew) {
+  const today = S.todayKey();
+  const open = S.getTasks().filter((t) => !t.done && !(onlyNew && t.src === 'list'));
+  const line = (list) => {
+    const t = list[0];
+    const mins = list.reduce((a, x) => a + P.sizeMin(x), 0);
+    const dl = list.map((x) => x.deadline).filter(Boolean).sort().pop();
+    const extra = list.length > 1 ? ` (${list.length} ${t.kind === 'exam' ? 'ישיבות' : 'חלקים'}, ${fmtMin(mins)})` : '';
+    const when = dl && (dl >= today || P.isHard(t)) ? `: עד ${fmtDate(dl)}` : '';
+    return `- [ ] ${t.kind === 'exam' ? t.title.split(' – ')[0] : partOf(t).base}${extra}${when}${t.note ? ` – ${t.note}` : ''}`;
+  };
+  const section = (name, list) => {
+    const groups = new Map();
+    list.forEach((t) => {
+      const k = `${t.kind || ''}|${t.kind === 'exam' ? t.title.split(' – ')[0] : partOf(t).base}`;
+      groups.set(k, [...(groups.get(k) || []), t]);
+    });
+    return list.length ? `## ${name}\n\n${[...groups.values()].map(line).join('\n')}\n` : '';
+  };
+  return [
+    ...courses().map((c) => section(c.short || c.name, open.filter((t) => t.course === c.id))),
+    ...cats().map((n) => section(n, open.filter((t) => !t.course && t.cat === n))),
+    section('בלי קטגוריה', open.filter((t) => !t.course && !t.cat)),
+  ].filter(Boolean).join('\n');
+}
+async function copyList(onlyNew) {
+  const text = exportList(onlyNew);
+  if (!text) { toast('אין מה להעתיק'); return; }
+  try { await navigator.clipboard.writeText(text); toast('הרשימה הועתקה 📋 אפשר להדביק'); } catch {
+    if (navigator.share) navigator.share({ text }).catch(() => {}); else toast('ההעתקה לא הצליחה');
+  }
 }
 
 function renderTaskEdit() {
@@ -272,7 +352,7 @@ function renderTaskEdit() {
         : `<div class="chips">${TASK_SIZES.map((s) => `<button type="button" class="chip ${e.size === s.id ? 'on' : ''}"
           data-action="edit-size" data-arg="${s.id}">${s.name} <small>${s.hint}</small></button>`).join('')}</div>`}
       ${!t.course && cats().length ? `<p class="muted" style="margin:12px 0 4px">קטגוריה</p>
-      <div class="chips">${['', ...cats()].map((n) => `<button type="button" class="chip ${n ? 'course-chip c-cat' : ''} ${(e.cat || '') === n ? 'on' : ''}"
+      <div class="chips">${['', ...cats()].map((n) => `<button type="button" class="chip ${n ? 'course-chip c-cat' : ''} ${(e.cat || '') === n ? 'on' : ''}" ${n ? catStyle(n) : ''}
         data-action="edit-cat" data-arg="${esc(n)}">${n ? esc(n) : 'ללא'}</button>`).join('')}</div>` : ''}
       ${n > 1 ? `<label class="edit-all"><input type="checkbox" id="edit-all" ${e.all ? 'checked' : ''} />
         השם והדדליין – לכל ${n} החלקים שנשארו</label>` : ''}
@@ -326,7 +406,7 @@ function taskRow(t, flags, opts = {}) {
   const meta = [];
   if (opts.day) meta.push(`<b>${dayLabel(opts.day)}</b>`);
   if (c && !opts.noCourse) meta.push(`<span class="course-tag c-${esc(c.color)}">${esc(c.short || c.name)}</span>`);
-  if (t.cat && !opts.noCourse) meta.push(`<span class="course-tag c-cat">${esc(t.cat)}</span>`);
+  if (t.cat && !opts.noCourse) meta.push(`<span class="course-tag c-cat" ${catStyle(t.cat)}>${esc(t.cat)}</span>`);
   meta.push(t.min ? fmtMin(t.min) : size.name);
   // שיעור או קריאה שהיעד שלהם עבר: בלי תאריך ישן ובלי אזעקה, רק הסימון הכתום
   const softPast = t.deadline && t.deadline < S.todayKey() && !P.isHard(t) && !t.done;
@@ -342,7 +422,7 @@ function taskRow(t, flags, opts = {}) {
     meta.push(`<span class="rolled">נדחה מ${from}</span>`);
   } else if (softPast && !held) meta.push('<span class="rolled">נדחה</span>');
   const icon = KIND_ICON[t.kind] ? `${KIND_ICON[t.kind]} ` : '';
-  return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${opts.del ? 'deletable' : ''} ${c ? `has-course c-${esc(c.color)}` : t.cat ? 'has-course c-cat' : ''}">
+  return `<div class="task ${t.done ? 'done' : ''} ${rolled ? 'is-rolled' : ''} ${opts.del ? 'deletable' : ''} ${c ? `has-course c-${esc(c.color)}` : t.cat ? 'has-course c-cat' : ''}" ${!c && t.cat ? catStyle(t.cat) : ''}>
     ${opts.del ? `<button class="task-x" data-action="task-del" data-arg="${t.id}" aria-label="מחיקת המשימה">×</button>` : ''}
     <button class="task-box" data-action="task-toggle" data-arg="${t.id}" aria-label="בוצע">${t.done ? '✓' : ''}</button>
     <div class="task-main" ${t.done ? '' : `role="button" data-action="task-edit" data-arg="${t.id}"`}>${opts.first ? '<b class="first-up">👉 מתחילים כאן</b>' : ''}<span>${icon}${esc(t.title)}</span>${t.note ? `<small class="task-note">${esc(t.note)}</small>` : ''}<small class="muted">${meta.join(' · ')}</small></div>
@@ -366,11 +446,35 @@ function renderCatPick(cat) {
 }
 
 // השהיית ההשלמות של קורס עד אחרי מבחן בקורס אחר (מוצג כשמסננים לפי הקורס)
+// מיקוד: עד מבחן מסוים לומדים רק לקורסים שהמבחן שלהם עד אז. הגשות של שאר הקורסים נשארות
+const shortOf = (id) => courseOf(id)?.short || courseOf(id)?.name || '';
+function renderFocus() {
+  const f = P.focusNow();
+  if (f) {
+    return `<div class="hold"><span>🎯 מתמקדים ב־${esc(f.courses.map(shortOf).join(', '))} עד ${fmtDate(f.until)}. משאר הקורסים נשארות רק הגשות.</span>
+      <button class="btn-soft tiny" data-action="focus-off">לסיים</button></div>`;
+  }
+  const exams = (S.getSemester()?.events || []).filter((e) => e.kind === 'exam' && e.date >= S.todayKey())
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (exams.length < 2) return '';
+  return `<details class="hold-pick"><summary>🎯 להתמקד רק במבחנים הקרובים</summary>
+    <p class="muted" style="margin:8px 0 6px">עד איזה מבחן? משאר הקורסים יישארו רק הגשות, והשאר יחזור אחרי המבחן.</p>
+    <div class="chips">${exams.slice(0, -1).map((e, i) => {
+      const ids = [...new Set(exams.slice(0, i + 1).map((x) => x.course))];
+      return `<button class="chip" data-action="focus-on" data-arg="${e.date}|${ids.map(esc).join(',')}">
+        עד ${esc(shortOf(e.course))} ${fmtDate(e.date)} <small>${esc(ids.map(shortOf).join(', '))}</small></button>`;
+    }).join('')}</div></details>`;
+}
+
 function renderHold(id) {
   const c = courseOf(id);
   const open = S.getTasks().filter((t) => t.course === id && t.kind === 'catchup' && !t.done);
   if (!open.length) return '';
   const until = P.heldUntil(open[0]);
+  const f = P.focusNow();
+  if (until && f && !f.courses.includes(id)) {
+    return `<div class="hold"><span>🎯 מצב מיקוד: ${esc(c.short || c.name)} בהשהיה עד ${dayLabel(until)}, חוץ מהגשות.</span></div>`;
+  }
   if (until) {
     return `<div class="hold"><span>⏸️ ההשלמות של ${esc(c.short || c.name)} חוזרות ב${dayLabel(until)}</span>
       <button class="btn-soft tiny" data-action="hold-off" data-arg="${esc(id)}">להחזיר עכשיו</button></div>`;
@@ -409,7 +513,7 @@ function renderTasks() {
       <input id="task-title" type="text" placeholder="מה צריך לעשות?" value="${esc(ui.drafts.task)}" autocomplete="off" />
       <p class="muted" style="margin:10px 0 4px">${courses().length ? 'קורס או קטגוריה' : 'קטגוריה'}</p>
       <div class="chips scroll"><button type="button" class="chip ${newCourse || newCat ? '' : 'on'}" data-action="new-course" data-arg="">ללא</button>
-        ${cats().map((n) => `<button type="button" class="chip course-chip c-cat ${newCat === n ? 'on' : ''}"
+        ${cats().map((n) => `<button type="button" class="chip course-chip c-cat ${newCat === n ? 'on' : ''}" ${catStyle(n)}
           data-action="new-course" data-arg="cat:${esc(n)}">${esc(n)}</button>`).join('')}
         ${courses().map((c) => `<button type="button" class="chip course-chip c-${esc(c.color)} ${newCourse === c ? 'on' : ''}"
           data-action="new-course" data-arg="${esc(c.id)}">${esc(c.short || c.name)}</button>`).join('')}
@@ -433,15 +537,22 @@ function renderTasks() {
     <details class="hold-pick bulk" ${ui.bulkOpen ? 'open' : ''}><summary>📋 להוסיף רשימה שלמה</summary>
       <p class="muted" style="margin:10px 0 4px">לאן להוסיף?</p>
       <div class="chips"><button type="button" class="chip ${newCourse || newCat || ui.drafts.bulkCat ? '' : 'on'}" data-action="bulk-to" data-arg="">בלי קטגוריה</button>
-        ${cats().map((n) => `<button type="button" class="chip course-chip c-cat ${newCat === n && !ui.drafts.bulkCat ? 'on' : ''}"
+        ${cats().map((n) => `<button type="button" class="chip course-chip c-cat ${newCat === n && !ui.drafts.bulkCat ? 'on' : ''}" ${catStyle(n)}
           data-action="bulk-to" data-arg="cat:${esc(n)}">${esc(n)}</button>`).join('')}
         ${courses().map((c) => `<button type="button" class="chip course-chip c-${esc(c.color)} ${newCourse === c && !ui.drafts.bulkCat ? 'on' : ''}"
           data-action="bulk-to" data-arg="${esc(c.id)}">${esc(c.short || c.name)}</button>`).join('')}</div>
       <input id="bulk-cat" type="text" maxlength="30" autocomplete="off" placeholder="או שם של קטגוריה חדשה" aria-label="שם של קטגוריה חדשה" value="${esc(ui.drafts.bulkCat)}" />
       <p class="muted" style="margin:12px 0 6px">משימה בכל שורה.
-        אפשר להוסיף אחרי | את מספר הדקות והערה.</p>
+        אפשר להוסיף אחרי | את מספר הדקות והערה.
+        ברשימה עם כותרות (## נושא) כל נושא נכנס לקטגוריה שלו.</p>
       <textarea id="bulk-text" rows="4" placeholder="לבחור תמונה | 30 | עם רקע בהיר">${esc(ui.drafts.bulk)}</textarea>
-      <div class="row" style="margin-top:8px"><button class="btn-soft" type="button" data-action="bulk-add">הוספת הרשימה</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn-soft" type="button" data-action="bulk-add">הוספת הרשימה</button>
+        <label class="btn-soft" style="cursor:pointer">📄 מקובץ<input type="file" id="bulk-file" accept=".md,.txt,text/plain,text/markdown" hidden /></label></div>
+    </details>
+    <details class="hold-pick"><summary>📤 להעתיק את המשימות החוצה</summary>
+      <p class="muted" style="margin:8px 0 6px">כל המשימות הפתוחות, לפי נושאים, להדבקה בצ'ק ליסט.</p>
+      <div class="row"><button class="btn-soft" type="button" data-action="copy-list" data-arg="all">העתקת הכול</button>
+        ${S.getTasks().some((t) => t.src === 'list') ? `<button class="btn-soft" type="button" data-action="copy-list" data-arg="new">רק מה שלא בצ'ק ליסט</button>` : ''}</div>
     </details></section>`;
 
   const sem = S.getSemester();
@@ -461,17 +572,19 @@ function renderTasks() {
     html += `<section class="card course-bar">
       <div class="chips scroll">
         <button class="chip ${!sel ? 'on' : ''}" data-action="task-course" data-arg="">הכול <small>${prog(null)}</small></button>
-        ${cats().map((n) => `<button class="chip course-chip c-cat ${selCat === n ? 'on' : ''}"
-          data-action="task-course" data-arg="cat:${esc(n)}">${esc(n)} <small>${prog(null, n)}</small></button>`).join('')}
         ${courses().map((c) => `<button class="chip course-chip c-${esc(c.color)} ${sel === c.id ? 'on' : ''}"
           data-action="task-course" data-arg="${esc(c.id)}">${esc(c.short || c.name)} <small>${prog(c.id)}</small></button>`).join('')}
+      </div>
+      <div class="chips scroll" style="margin-top:8px">
+        ${cats().map((n) => `<button class="chip course-chip c-cat ${selCat === n ? 'on' : ''}" ${catStyle(n)}
+          data-action="task-course" data-arg="cat:${esc(n)}">${esc(n)} <small>${prog(null, n)}</small></button>`).join('')}
         <button class="chip" data-action="cat-add">+ קטגוריה</button>
       </div>
       <div class="seg" ${sem ? '' : 'hidden'}>
         <button class="${ui.taskMode !== 'weeks' ? 'on' : ''}" data-action="task-mode" data-arg="days">ימים</button>
         <button class="${ui.taskMode === 'weeks' ? 'on' : ''}" data-action="task-mode" data-arg="weeks">שבועות</button>
       </div>
-      ${selCat ? `${renderCatPick(selCat)}<div class="hold"><span></span><button class="link-today" data-action="cat-del" data-arg="${esc(selCat)}">הסרת הקטגוריה</button></div>` : sel ? renderHold(sel) : ''}
+      ${selCat ? `${renderCatPick(selCat)}<div class="hold"><span></span><button class="link-today" data-action="cat-del" data-arg="${esc(selCat)}">הסרת הקטגוריה</button></div>` : sel ? renderHold(sel) : renderFocus()}
     </section>`;
   }
 
@@ -1192,6 +1305,13 @@ function act(action, arg, ev) {
       S.setSetting('courseHold', { ...S.getSetting('courseHold', {}), [id]: until });
       toast(`ההשלמות יחזרו ב${dayLabel(until)} ⏸️`); break;
     }
+    case 'focus-on': {
+      const [until, ids] = arg.split('|');
+      S.setSetting('focus', { until, courses: ids.split(',') });
+      toast(`מתמקדים עד ${fmtDate(until)} 🎯`); break;
+    }
+    case 'focus-off': S.setSetting('focus', null); toast('כל הקורסים חזרו ללו״ז'); break;
+    case 'copy-list': copyList(arg === 'new'); return;
     case 'hold-off': {
       const { [arg]: _, ...rest } = S.getSetting('courseHold', {});
       S.setSetting('courseHold', rest); toast('ההשלמות חזרו ללו״ז'); break;
@@ -1226,7 +1346,8 @@ function act(action, arg, ev) {
         S.setSetting('taskCats', [...new Set([...S.getSetting('taskCats', []), name])]);
         ui.taskCourse = `cat:${name}`;
       }
-      const into = catOf(ui.taskCourse) || (ui.taskCourse && (courseOf(ui.taskCourse)?.short || courseOf(ui.taskCourse)?.name));
+      const headed = /^\s*##+\s/m.test(box.value);
+      const into = headed ? 'פי נושאים' : catOf(ui.taskCourse) || (ui.taskCourse && (courseOf(ui.taskCourse)?.short || courseOf(ui.taskCourse)?.name));
       const added = addBulk(box.value);
       if (added === null) { toast('הרשימה ריקה'); return; }
       box.value = ''; nameBox.value = '';
@@ -1414,6 +1535,14 @@ document.addEventListener('change', async (ev) => {
     if (!name) { render(); return; } // שם ריק – חוזרים לשם הקודם
     setSad(sad().map((x) => (x.id === ev.target.dataset.id ? { ...x, name: name.slice(0, 60) } : x)));
     toast('נשמר 🌸');
+    return;
+  }
+  if (ev.target.id === 'bulk-file') {
+    const file = ev.target.files[0];
+    if (!file) return;
+    document.getElementById('bulk-text').value = (await file.text()).replace(/^\uFEFF/, '');
+    render();
+    toast('הקובץ נטען. נשאר ללחוץ "הוספת הרשימה"');
     return;
   }
   if (ev.target.id === 'semester-file') {

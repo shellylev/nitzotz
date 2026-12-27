@@ -5,6 +5,7 @@ import * as S from './store.js';
 import { TASK_SIZES, TASK_DAY_MINUTES } from './config.js';
 
 const SPREAD_DAYS = 120; // כמה ימים קדימה מחפשים מקום פנוי
+const LATE_MINUTES = 90; // במצב מיקוד: כמה זמן ביום להגשות שזמנן עבר, כדי שהלימוד למבחן יתקדם במקביל
 const CALM_DAYS = 12; // בימים האלה לא חורגים מהזמן היומי בגלל מבחן רחוק
 
 export const sizeMin = (t) => t.min || (TASK_SIZES.find((s) => s.id === t.size) || TASK_SIZES[1]).min;
@@ -98,9 +99,19 @@ export function orderDay(list, key) {
 
 // השלמות של קורס שהושהו עד תאריך מסוים (למשל עד אחרי מבחן בקורס אחר). הגשות לא מושהות
 export function heldUntil(t) {
-  if (t.kind !== 'catchup') return null;
-  const until = S.getSetting('courseHold', {})[t.course];
-  return until && until > S.todayKey() ? until : null;
+  if (!t.course || t.kind === 'hw' || t.kind === 'lab') return null; // הגשות אף פעם לא מושהות
+  const f = focusNow();
+  const dates = [
+    t.kind === 'catchup' && S.getSetting('courseHold', {})[t.course],
+    f && !f.courses.includes(t.course) && S.addDays(f.until, 1),
+  ].filter((d) => d && d > S.todayKey()).sort();
+  return dates.pop() || null;
+}
+
+// מיקוד: עד תאריך מסוים לומדים רק את הקורסים שנבחרו. { courses: [id], until }
+export function focusNow() {
+  const f = S.getSetting('focus', null);
+  return f && S.getSemester() && f.until >= S.todayKey() ? f : null;
 }
 
 // דדליין "אמיתי": הגשה, או משימה רגילה עם תאריך. (לשיעורים ולקריאה התאריך הוא רק יעד)
@@ -134,8 +145,13 @@ function place(tasks, pool, days, load, flags) {
   // סדר השיבוץ: קודם דדליינים אמיתיים שעוד לפנינו (הגשות, משימות עם תאריך) – הם שומרים את המקום שלהם.
   // אחריהם הגשות ומשימות שהתאריך שלהן עבר, ובסוף שיעורים ולימוד. מה שהצטבר נפרש על הימים
   // הקרובים לפי הזמן הפנוי, ולא נערם על היום.
-  const phase = (t) => (!isHard(t) ? 2 : t.deadline < today ? 1 : 0);
+  const phase = (t) => {
+    if (isHard(t)) return t.deadline < today ? 1 : 0;
+    return t.kind === 'hw' || t.kind === 'lab' ? 1 : 2; // הגשה בלי תאריך – כמו הגשה שעבר זמנה
+  };
   const queue = tasks.filter((t) => !pinned(t) && !urgent(t));
+  const lateLoad = {};
+  const capLate = pool === 'study' && focusNow();
   [0, 1, 2].forEach((ph) => queue.filter((t) => phase(t) === ph).forEach((t) => {
     let start = t.notBefore && t.notBefore > today ? t.notBefore : today;
     const hold = heldUntil(t);
@@ -154,12 +170,18 @@ function place(tasks, pool, days, load, flags) {
     const catFull = (k) => t.cat && !t.deadline
       && ((days[k] || []).some(sameCat) || (k === today && doneOn(today).some(sameCat)));
 
+    const late = capLate && phase(t) === 1;
+
     // היום הראשון שיש בו מספיק מקום
     for (let k = start; k <= last; k = S.addDays(k, 1)) {
       if (catFull(k)) continue;
+      if (late && lateLoad[k] && lateLoad[k] + min > LATE_MINUTES) continue;
       const c = cap(k);
       const free = c - (load[k] || 0);
-      if (c > 0 && (free >= min || (!load[k] && min > c))) { put(k, t); return; }
+      if (c > 0 && (free >= min || (!load[k] && min > c))) {
+        if (late) lateLoad[k] = (lateLoad[k] || 0) + min;
+        put(k, t); return;
+      }
     }
 
     // אין מספיק מקום לפני הדדליין: היום הכי פנוי (יחסית) עד הדדליין.
