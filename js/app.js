@@ -1,4 +1,4 @@
-import { APP_NAME, APP_VERSION, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS, TASK_SIZES } from './config.js';
+import { APP_NAME, APP_VERSION, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, PET, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS, TASK_SIZES } from './config.js';
 import * as S from './store.js';
 import * as G from './gemini.js';
 import * as P from './planner.js';
@@ -8,6 +8,14 @@ const ALL_VIT = VITAMIN_SLOTS.flatMap((s) => s.items);
 const isFrozen = (key, it) => !!it.everyOtherDay && !!S.getDay(S.addDays(key, -1))?.vitamins?.[it.id];
 const slotNeeded = (key, slot) => slot.items.filter((it) => !isFrozen(key, it));
 const vitNeeded = (key) => ALL_VIT.filter((it) => !isFrozen(key, it));
+// מייפל: באיזה יום המשימה חוזרת, אם היא במנוחה ביום key (אחרת null)
+const petBack = (key, id) => {
+  for (let i = 1; i <= PET.restDays; i++) {
+    const k = S.addDays(key, -i);
+    if (S.getDay(k)?.pet?.[id]) return S.addDays(k, PET.restDays + 1);
+  }
+  return null;
+};
 // רשימת הסאדהנה: מה שנערך בהגדרות, ואם לא נערך – ברירת המחדל
 const sad = () => S.getSetting('sadhanaList', null) || SADHANA;
 const setSad = (list) => S.setSetting('sadhanaList', list);
@@ -241,6 +249,7 @@ function addBulk(text) {
   let into = { cat, course };
   let headed = false;
   const rows = [];
+  const drop = []; // "[-] שם" – להוריד משימה פתוחה שהוחלפה בגרסה חדשה של הרשימה
   text.split('\n').forEach((line) => {
     const head = /^\s*(#+)\s+(.+)$/.exec(line);
     if (head) {
@@ -254,6 +263,7 @@ function addBulk(text) {
     if (/^[\s*•–-]*\[[xX]\]/.test(line)) return;
     const [first, ...rest] = line.replace(/\*\*/g, '').replace(/^[\s*•–-]*(?:\[ ?\]\s*)?(?:\d+\s*[.)]+\s*)?/, '').split('|').map((x) => x.trim());
     if (!first) return;
+    if (first.startsWith('[-]')) { drop.push({ ...into, title: first.slice(3).trim() }); return; }
     const minText = rest.find((x) => /^\d+$/.test(x));
     // "2026-12-31" – עד התאריך; "@2026-12-31" – בדיוק ביום הזה
     const dateText = rest.find((x) => /^@?\d{4}-\d\d-\d\d$/.test(x));
@@ -262,6 +272,8 @@ function addBulk(text) {
       note: rest.filter((x) => x && x !== minText && x !== dateText && x !== 'הגשה').join(' ').slice(0, 300) });
   });
   if (!rows.length) return null;
+  drop.forEach((r) => S.getTasks().filter((t) => !t.done && t.src === 'list' && partOf(t).base === r.title
+    && (t.course || null) === r.course).forEach((t) => S.removeTask(t.id)));
 
   const src = headed ? { src: 'list' } : {};
   const seen = new Set();
@@ -272,7 +284,7 @@ function addBulk(text) {
     if (seen.has(key)) return;
     seen.add(key);
     // רשימה לפי נושאים אפשר לייבא שוב ושוב: מה שכבר נמצא באפליקציה, גם אם בוצע, לא מוכפל
-    const same = S.getTasks().filter((t) => partOf(t).base === r.title && (t.course || null) === r.course
+    const same = S.getTasks().filter((t) => (partOf(t).base === r.title || t.title === r.title) && (t.course || null) === r.course
       && (headed || (!t.done && (t.cat || null) === r.cat)));
     if (same.length) {
       if (headed) same.forEach((t) => S.updateTask(t.id, src));
@@ -451,14 +463,14 @@ const shortOf = (id) => courseOf(id)?.short || courseOf(id)?.name || '';
 function renderFocus() {
   const f = P.focusNow();
   if (f) {
-    return `<div class="hold"><span>🎯 מתמקדים ב־${esc(f.courses.map(shortOf).join(', '))} עד ${fmtDate(f.until)}. משאר הקורסים נשארות רק הגשות.</span>
+    return `<div class="hold"><span>🎯 מתמקדים ב־${esc(f.courses.map(shortOf).join(', '))} עד ${fmtDate(f.until)}. משאר הקורסים נשארות רק הגשות, והמשימות האישיות ממשיכות כרגיל.</span>
       <button class="btn-soft tiny" data-action="focus-off">לסיים</button></div>`;
   }
   const exams = (S.getSemester()?.events || []).filter((e) => e.kind === 'exam' && e.date >= S.todayKey())
     .sort((a, b) => a.date.localeCompare(b.date));
   if (exams.length < 2) return '';
   return `<details class="hold-pick"><summary>🎯 להתמקד רק במבחנים הקרובים</summary>
-    <p class="muted" style="margin:8px 0 6px">עד איזה מבחן? משאר הקורסים יישארו רק הגשות, והשאר יחזור אחרי המבחן.</p>
+    <p class="muted" style="margin:8px 0 6px">עד איזה מבחן? משאר הקורסים יישארו רק הגשות, והשאר יחזור אחרי המבחן. המשימות האישיות ממשיכות כרגיל.</p>
     <div class="chips">${exams.slice(0, -1).map((e, i) => {
       const ids = [...new Set(exams.slice(0, i + 1).map((x) => x.course))];
       return `<button class="chip" data-action="focus-on" data-arg="${e.date}|${ids.map(esc).join(',')}">
@@ -920,6 +932,8 @@ function renderToday() {
   });
   html += '</section>';
 
+  html += renderPet(key, d);
+
   // sadhana
   const sadDone = sad().filter((x) => d.sadhana[x.id]).length;
   const weekN = sadhanaWeek(key);
@@ -951,6 +965,17 @@ function renderToday() {
 
 // ---------- הכרת תודה ----------
 const GRATITUDE_HINTS = ['על מה את מודה היום?', 'עוד משהו קטן וטוב?', 'ועוד אחד – אפילו משהו פשוט'];
+
+function renderPet(key, d) {
+  return `<section class="card" id="pet"><h2>${PET.icon} ${PET.name}</h2>
+    <div class="chips">${PET.items.map((it) => {
+      const on = !!d.pet?.[it.id];
+      const back = on ? null : petBack(key, it.id);
+      return back
+        ? `<button class="chip frozen" disabled>❄️ ${it.name} <small>חוזר ${back === S.addDays(S.todayKey(), 1) ? 'מחר' : `ב${dayLabel(back)}`}</small></button>`
+        : `<button class="chip ${on ? 'on' : ''}" data-action="pet" data-arg="${it.id}">${it.icon} ${it.name}</button>`;
+    }).join('')}</div></section>`;
+}
 
 function renderGratitude(key, d) {
   const list = d.gratitude || [];
@@ -1230,6 +1255,7 @@ function act(action, arg, ev) {
       if (!confirm(`להסיר את "${x.name}" מהרשימה?`)) return;
       setSad(list.filter((y) => y.id !== arg)); toast('הוסר'); break;
     }
+    case 'pet': if (petBack(key, arg) && !S.getDay(key)?.pet?.[arg]) return; positive = S.togglePet(key, arg); break;
     case 'vit': positive = S.toggleVitamin(key, arg); break;
     case 'slot-all': {
       const slot = VITAMIN_SLOTS.find((s) => s.id === arg);

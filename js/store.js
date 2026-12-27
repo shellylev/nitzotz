@@ -121,6 +121,12 @@ export function removeMeal(key, id) {
 }
 
 // ---- הכרת תודה ----
+export function togglePet(key, id) {
+  const d = ensureDay(key);
+  d.pet = { ...(d.pet || {}), [id]: !d.pet?.[id] };
+  save();
+  return d.pet[id];
+}
 export function addGratitude(key, text) {
   const d = ensureDay(key);
   d.gratitude = [...(d.gratitude || []), { id: uid(), text }];

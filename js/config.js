@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'ניצוץ';
 // מספר גרסה – מוצג בהגדרות. לעדכן יחד עם CACHE ב-sw.js
-export const APP_VERSION = 25;
+export const APP_VERSION = 26;
 
 export const SADHANA = [
   { id: 'om', name: 'אום' },
@@ -16,6 +16,15 @@ export const SADHANA = [
 
 // יעד שבועי: בכמה ימים בשבוע עושים לפחות תרגול אחד (יעד שבועי במקום רצף שנשבר)
 export const SADHANA_WEEKLY_GOAL = 5;
+
+// טיפול קבוע במייפל: אחרי שסומן, נח restDays ימים (❄️) ואז חוזר – יוצא בערך פעמיים בשבוע
+export const PET = {
+  name: 'מייפל', icon: '🐾', restDays: 2,
+  items: [
+    { id: 'ears', name: 'לנקות את האוזניים', icon: '👂' },
+    { id: 'bowls', name: 'לשטוף את כלי האוכל', icon: '🥣' },
+  ],
+};
 
 export const VITAMIN_SLOTS = [
   { id: 'morning', name: 'בוקר', icon: '🌅', fromHour: 0, items: [
