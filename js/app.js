@@ -288,6 +288,13 @@ function addBulk(text) {
       && (headed || (!t.done && (t.cat || null) === r.cat)));
     if (same.length) {
       if (headed) same.forEach((t) => S.updateTask(t.id, src));
+      // הרשימה קבעה דדליין למשימה פתוחה שעוד אין לה: מתעדכן. דדליין קיים לא משתנה
+      const undated = headed && r.deadline ? same.filter((t) => !t.done && !t.deadline) : [];
+      if (undated.length) {
+        S.editTasks(undated.map((t) => [t.id, { deadline: r.deadline, ...(r.notBefore ? { notBefore: r.notBefore } : {}) }]));
+        count += 1;
+        return;
+      }
       const loose = same.filter((t) => r.cat && !t.cat && !t.done);
       if (loose.length) { toCat(loose, r.cat); count += 1; }
       return;
