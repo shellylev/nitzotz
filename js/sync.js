@@ -289,7 +289,7 @@ export async function preview() {
   const maybe = units.filter((u) => !keys.has(u.key) && !u.done).map((unit) => freeRows
     .map((row) => ({ row, unit, score: scorePair(row, unit) + (opening(row.title) === opening(unit.title) ? 0.2 : 0), id: `${row.id}~${unit.key}` }))
     .sort((a, b) => b.score - a.score)[0]).filter((p) => p && p.score >= MAYBE);
-  return { rows, live, units, pairs, maybe, on: [], off: [], sheetDate: [], noId: rows.filter((r) => !r.id).length };
+  return { rows, live, units, pairs, maybe, on: [], off: [], sheetDate: [], names: true, noId: rows.filter((r) => !r.id).length };
 }
 
 // הרשימות שמוצגות לאישור, אחרי מה שסומן "לא אותה משימה" (off) ובחירות התאריכים
@@ -337,7 +337,36 @@ export async function approve(pv) {
   cfg.approvedImports = pr.imports.map((r) => r.id);
   cfg.ready = true;
   saveCfg();
+  if (pv.names) useSheetTitles();
   return sync();
+}
+
+// ---------- ניסוח מהגיליון ----------
+// משימות אישיות מקושרות ששמן בניצוץ שונה מהגיליון. משימות של קורס, ושורה שכוללת כמה משימות, שומרות על השם
+export function titleChanges() {
+  const byId = byIdMap();
+  const best = new Map();
+  Object.entries(cfg.links || {}).forEach(([id, link]) => {
+    const v = linkView(link, byId);
+    if (v.gone || !link.s.title || v.members.some((t) => t.course || t.done)) return;
+    if (new Set(v.members.map(baseTitle)).size > 1) return;
+    // כמה שורות לאותה משימה: עדיפות לשורה שבנושא של המשימה עצמה
+    const own = placeOf({ topic: link.s.topic, sub: '' }).cat === v.cat;
+    const key = v.members[0].id;
+    if (!best.has(key) || (own && !best.get(key).own)) best.set(key, { id, own, members: v.members, from: v.title, to: link.s.title });
+  });
+  return [...best.values()].filter((x) => x.from !== x.to);
+}
+export function useSheetTitles() {
+  const list = titleChanges();
+  if (!list.length) return 0;
+  applying = true;
+  try { list.forEach((x) => applyField('title', { title: x.to }, x.members)); } finally { applying = false; }
+  // השם הגיע מהגיליון, אז אין מה לכתוב בחזרה – גם לא לשורות אחרות של אותה משימה
+  const changed = new Map(list.flatMap((x) => x.members.map((t) => [t.id, x.to])));
+  Object.values(cfg.links).forEach((l) => { const t = l.tasks.find((id) => changed.has(id)); if (t) l.a.title = changed.get(t); });
+  saveCfg();
+  return list.length;
 }
 
 // ---------- סנכרון ----------

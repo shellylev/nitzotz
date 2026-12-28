@@ -1095,6 +1095,7 @@ function renderSyncSettings() {
   const body = Y.isReady() ? `<p class="muted">מחובר ✓ ${syncTime()}. הסנכרון רץ לבד בפתיחה ואחרי כל שינוי במשימות.</p>
       ${ui.syncError ? `<p class="muted">⚠️ ${esc(ui.syncError)}</p>` : ''}
       <div class="row"><button class="btn-soft" data-action="sync" ${ui.syncing ? 'disabled' : ''}>${ui.syncing ? 'מסנכרנים…' : '🔄 סנכרון עכשיו'}</button>
+        <button class="btn-soft" data-action="sync-titles">השמות מהגיליון</button>
         <button class="btn-soft" data-action="sync-off">ניתוק</button></div>`
     : Y.hasConfig() ? `<p class="muted">הקישור והקוד נשמרו. עכשיו רואים מה עומד להשתנות. שום דבר לא נכתב לפני שמאשרים.</p>
       ${ui.syncError ? `<p class="muted">⚠️ ${esc(ui.syncError)}</p>` : ''}
@@ -1124,7 +1125,7 @@ function renderSyncPreview() {
   const maybeLine = (p) => {
     const on = pv.on.includes(p.id);
     return `<div class="sync-line"><div><small class="muted">בגיליון</small> ${esc(p.row.title)}<br><small class="muted">בניצוץ</small> ${esc(p.unit.title)}</div>
-      <button class="chip ${on ? 'on' : ''}" data-action="sync-maybe" data-arg="${esc(p.id)}">${on ? '✓ אותה משימה' : 'אותה משימה'}</button></div>`;
+      <button class="chip ${on ? 'on' : ''}" data-action="sync-maybe" data-arg="${esc(p.id)}">אותה משימה</button></div>`;
   };
   const dateLine = (p) => {
     const sheet = pv.sheetDate.includes(p.row.id);
@@ -1149,6 +1150,9 @@ function renderSyncPreview() {
       <h3 class="sub">ישתנה בניצוץ</h3>
       ${sec('➕ משימות חדשות', pr.imports, (r) => plain(r.title, r.id), true)}
       ${sec('✅ יסומנו כבוצעו', pr.doneToApp, (p) => plain(p.unit.title))}
+      <p class="muted" style="margin-top:12px">באיזה שם להציג משימות אישיות שהותאמו?</p>
+      <div class="chips"><button class="chip ${pv.names ? 'on' : ''}" data-action="sync-names" data-arg="sheet">הניסוח מהגיליון</button>
+        <button class="chip ${pv.names ? '' : 'on'}" data-action="sync-names" data-arg="app">השם שבניצוץ</button></div>
       ${sec('📅 יקבלו תאריך מהגיליון', pr.sheetDates, (p) => plain(p.unit.title, fmtDate(p.row.date)))}
       ${pr.appDates.length ? `<p class="muted">ל-${pr.appDates.length} משימות יש תאריך רק בניצוץ. הוא נשאר בניצוץ ולא נכתב לגיליון.</p>` : ''}
       ${pv.noId ? `<p class="muted">ל-${pv.noId} שורות בגיליון אין id, אז הן לא מסתנכרנות.</p>` : ''}
@@ -1477,6 +1481,13 @@ function act(action, arg, ev) {
       const l = ui.syncPv[k];
       ui.syncPv[k] = l.includes(arg) ? l.filter((x) => x !== arg) : [...l, arg];
       keepScroll(render); return;
+    }
+    case 'sync-names': ui.syncPv.names = arg === 'sheet'; keepScroll(render); return;
+    case 'sync-titles': {
+      const n = Y.titleChanges().length;
+      if (!n) { toast('כל השמות כבר כמו בגיליון'); return; }
+      if (!confirm(`${n} משימות אישיות יקבלו בניצוץ את הניסוח מהגיליון. להמשיך?`)) return;
+      Y.useSheetTitles(); toast('השמות עודכנו ✨'); break;
     }
     case 'sync-date': {
       const [id, side] = arg.split('|');
