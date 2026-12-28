@@ -1,4 +1,4 @@
-import { APP_NAME, APP_VERSION, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, PET, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS, TASK_SIZES } from './config.js';
+import { APP_NAME, APP_VERSION, SADHANA, SADHANA_WEEKLY_GOAL, VITAMIN_SLOTS, WEEKLY, WATER, LIGHT, WELCOME_BACK_AFTER_DAYS, TASK_SIZES } from './config.js';
 import * as S from './store.js';
 import * as G from './gemini.js';
 import * as P from './planner.js';
@@ -9,11 +9,12 @@ const ALL_VIT = VITAMIN_SLOTS.flatMap((s) => s.items);
 const isFrozen = (key, it) => !!it.everyOtherDay && !!S.getDay(S.addDays(key, -1))?.vitamins?.[it.id];
 const slotNeeded = (key, slot) => slot.items.filter((it) => !isFrozen(key, it));
 const vitNeeded = (key) => ALL_VIT.filter((it) => !isFrozen(key, it));
-// מייפל: באיזה יום המשימה חוזרת, אם היא במנוחה ביום key (אחרת null)
+// משימות שבועיות: באיזה יום המשימה חוזרת, אם היא במנוחה ביום key (אחרת null)
 const petBack = (key, id) => {
-  for (let i = 1; i <= PET.restDays; i++) {
+  const rest = WEEKLY.groups.find((g) => g.items.some((it) => it.id === id))?.restDays || 0;
+  for (let i = 1; i <= rest; i++) {
     const k = S.addDays(key, -i);
-    if (S.getDay(k)?.pet?.[id]) return S.addDays(k, PET.restDays + 1);
+    if (S.getDay(k)?.pet?.[id]) return S.addDays(k, rest + 1);
   }
   return null;
 };
@@ -976,14 +977,16 @@ function renderToday() {
 const GRATITUDE_HINTS = ['על מה את מודה היום?', 'עוד משהו קטן וטוב?', 'ועוד אחד – אפילו משהו פשוט'];
 
 function renderPet(key, d) {
-  return `<section class="card" id="pet"><h2>${PET.icon} ${PET.name}</h2>
-    <div class="chips">${PET.items.map((it) => {
-      const on = !!d.pet?.[it.id];
-      const back = on ? null : petBack(key, it.id);
-      return back
-        ? `<button class="chip frozen" disabled>❄️ ${it.name} <small>חוזר ${back === S.addDays(S.todayKey(), 1) ? 'מחר' : `ב${dayLabel(back)}`}</small></button>`
-        : `<button class="chip ${on ? 'on' : ''}" data-action="pet" data-arg="${it.id}">${it.icon} ${it.name}</button>`;
-    }).join('')}</div></section>`;
+  const chip = (it) => {
+    const on = !!d.pet?.[it.id];
+    const back = on ? null : petBack(key, it.id);
+    return back
+      ? `<button class="chip frozen" disabled>❄️ ${it.name} <small>חוזר ${back === S.addDays(S.todayKey(), 1) ? 'מחר' : `ב${dayLabel(back)}`}</small></button>`
+      : `<button class="chip ${on ? 'on' : ''}" data-action="pet" data-arg="${it.id}">${it.icon} ${it.name}</button>`;
+  };
+  return `<section class="card" id="pet"><h2>${WEEKLY.icon} ${WEEKLY.name}</h2>
+    ${WEEKLY.groups.map((g) => `<div class="week-group"><b>${g.icon} ${g.name}</b>
+      <div class="chips">${g.items.map(chip).join('')}</div></div>`).join('')}</section>`;
 }
 
 function renderGratitude(key, d) {

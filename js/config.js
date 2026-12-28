@@ -2,7 +2,7 @@
 
 export const APP_NAME = 'ניצוץ';
 // מספר גרסה – מוצג בהגדרות. לעדכן יחד עם CACHE ב-sw.js
-export const APP_VERSION = 31;
+export const APP_VERSION = 32;
 
 export const SADHANA = [
   { id: 'om', name: 'אום' },
@@ -17,14 +17,27 @@ export const SADHANA = [
 // יעד שבועי: בכמה ימים בשבוע עושים לפחות תרגול אחד (יעד שבועי במקום רצף שנשבר)
 export const SADHANA_WEEKLY_GOAL = 5;
 
-// טיפול קבוע במייפל: אחרי שסומן, נח restDays ימים (❄️) ואז חוזר – יוצא בערך פעמיים בשבוע
+// משימות שחוזרות: אחרי שסומנו, נחות restDays ימים (❄️) ואז חוזרות.
+// הסימונים נשמרים ב-day.pet לפי id, אז לא לשנות id קיים
 export const PET = {
-  name: 'מייפל', icon: '🐾', restDays: 2,
+  name: 'מייפל', icon: '🐾', restDays: 2, // בערך פעמיים בשבוע
   items: [
     { id: 'ears', name: 'לנקות את האוזניים', icon: '👂' },
     { id: 'bowls', name: 'לשטוף את כלי האוכל', icon: '🥣' },
   ],
 };
+export const PLANTS = {
+  name: 'עציצים', icon: '🪴', restDays: 6, // פעם בשבוע
+  items: [
+    { id: 'plants-bedroom', name: 'חדר שינה', icon: '🛏️' },
+    { id: 'plants-living', name: 'סלון', icon: '🛋️' },
+    { id: 'plants-office', name: 'חדר עבודה', icon: '💻' },
+    { id: 'plants-kitchen', name: 'מטבח', icon: '🍳' },
+    { id: 'plants-bath', name: 'מקלחת שירותים', icon: '🚿' },
+    { id: 'plants-balcony', name: 'מרפסת', icon: '🌿' },
+  ],
+};
+export const WEEKLY = { name: 'משימות שבועיות', icon: '🔁', groups: [PET, PLANTS] };
 
 export const VITAMIN_SLOTS = [
   { id: 'morning', name: 'בוקר', icon: '🌅', fromHour: 0, items: [

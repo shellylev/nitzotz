@@ -419,3 +419,5 @@ button { font: inherit; color: inherit; cursor: pointer; border: none; backgroun
 .sync-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.08); font-size: 14px; }
 .sync-line > div:first-child { flex: 1 1 200px; overflow-wrap: anywhere; }
 .sync-line.is-off > div { opacity: .5; }
+.week-group + .week-group { margin-top: 14px; }
+.week-group > b { display: block; margin-bottom: 8px; font-size: 14px; }
